@@ -1,5 +1,6 @@
 #include <expo-modules-v2/views/ViewPropsCodec.h>
 
+#include <array>
 #include <exception>
 
 #include <kolibri/binary/BinaryBuffer.h>
@@ -23,9 +24,11 @@ namespace expo::modules::v2::views {
     const size_t count = reader.readCount();
     names_.reserve(count);
     types_.reserve(count);
+    inline_.reserve(count);
     for (size_t i = 0; i < count; i++) {
       names_.push_back(reader.readString());
       types_.push_back(decoders::decodeExpectedType(reader, /* allowBufferedHead */ true));
+      inline_.push_back(reader.read<uint8_t>() != 0);
     }
     if (!reader.isOnEnd()) {
       throwInvalidArgument({"Trailing bytes in the view props payload"});
@@ -55,54 +58,64 @@ namespace expo::modules::v2::views {
       return nullptr;
     }
 
-    std::vector<EncodedViewProps::SharedSegment> segments =
-      previous ? previous->segments() : std::vector<EncodedViewProps::SharedSegment>(names_.size());
-    std::vector<int64_t> revisions = previous ? previous->revisions() : std::vector<int64_t>(names_.size(), 0);
-    const int64_t revision = EncodedViewProps::nextRevision();
-    bool changed = false;
+    // The committing thread's bridge buffer is scratch space: the changed values are encoded into it
+    // one after another, then copied into the new props in one block, because the bytes must outlive
+    // the commit.
+    const kolibri::binary::BinaryBuffer::Claim claim;
+    if (!claim) {
+      logLine("View props were not applied: the bridge buffer is in use");
+      return nullptr;
+    }
+    kolibri::binary::BinaryBuffer& scratch = claim.buffer();
+    scratch.clear();
+
+    // A view has at most 64 props (`ViewPropsDecoder.MAX_PROPS`), each named once in [values].
+    std::array<EncodedViewProps::Change, 64> changes{};
+    std::array<size_t, 64> starts{};
+    size_t changeCount = 0;
 
     for (const auto& [index, value] : values) {
       if (value.isNull() || value.isUndefined()) {
-        segments[index] = EncodedViewProps::resetSegment();
-        revisions[index] = revision;
-        changed = true;
+        changes[changeCount++] = {.index = index, .reset = true, .bytes = nullptr, .size = 0};
         continue;
       }
 
-      // The committing thread's bridge buffer is scratch space: each value is encoded into it and
-      // copied out, because the bytes must outlive the commit.
-      const kolibri::binary::BinaryBuffer::Claim claim;
-      if (!claim) {
-        logLine("View prop '" + names_[index] + "' was not applied: the bridge buffer is in use");
-        continue;
-      }
-      kolibri::binary::BinaryBuffer& scratch = claim.buffer();
-      scratch.clear();
+      const size_t start = scratch.size();
       try {
         encodeToBuffer(rt, value, types_[index], scratch);
       } catch (const std::exception& error) {
         // As on iOS: a value that doesn't encode changes no prop. A later update can still set it.
+        scratch.setSize(start);
         logLine("View prop '" + names_[index] + "' was not applied: " + error.what());
         continue;
       }
-      segments[index] = std::make_shared<const EncodedViewProps::Segment>(EncodedViewProps::Segment{
-        .reset = false,
-        .bytes = std::vector<uint8_t>(scratch.data(), scratch.data() + scratch.size()),
-      });
-      revisions[index] = revision;
-      changed = true;
+      starts[changeCount] = start;
+      changes[changeCount++] = {.index = index, .reset = false, .bytes = nullptr, .size = scratch.size() - start};
     }
 
-    if (!changed) {
+    if (changeCount == 0) {
       return nullptr;
     }
-    return EncodedViewProps::create(std::move(segments), std::move(revisions));
+    // The scratch buffer doesn't move, so the bytes can be pointed at once encoding is done.
+    for (size_t i = 0; i < changeCount; i++) {
+      if (!changes[i].reset) {
+        changes[i].bytes = scratch.data() + starts[i];
+      }
+    }
+    return EncodedViewProps::create(
+      previous.get(),
+      names_.size(),
+      EncodedViewProps::nextRevision(),
+      changes.data(),
+      changeCount
+    );
   }
 
   EncodedViewProps::Shared ViewPropsCodec::encodeObject(
     facebook::jsi::Runtime& rt,
     const facebook::jsi::Object& props,
-    const EncodedViewProps::Shared& previous
+    const EncodedViewProps::Shared& previous,
+    const bool skipInline
   ) const {
     const facebook::jsi::Array names = props.getPropertyNames(rt);
     const size_t count = names.size(rt);
@@ -110,7 +123,7 @@ namespace expo::modules::v2::views {
     std::vector<std::pair<size_t, facebook::jsi::Value>> values;
     for (size_t i = 0; i < count; i++) {
       const facebook::jsi::String name = names.getValueAtIndex(rt, i).getString(rt);
-      if (const auto index = indexOf(name.utf8(rt))) {
+      if (const auto index = indexOf(name.utf8(rt)); index && !(skipInline && inline_[*index])) {
         values.emplace_back(*index, props.getProperty(rt, name));
       }
     }

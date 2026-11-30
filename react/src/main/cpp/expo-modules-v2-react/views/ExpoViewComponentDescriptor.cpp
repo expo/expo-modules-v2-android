@@ -65,7 +65,9 @@ namespace expo::modules::v2::react::views {
       try {
         // Null when none of the view's props was set or encoded: the copy keeps the encoded props of
         // `sourceProps`.
-        if (auto encoded = codec.encodeObject(rt, jsiProps->value.asObject(rt), sourceProps.encoded)) {
+        auto encoded =
+          codec.encodeObject(rt, jsiProps->value.asObject(rt), sourceProps.encoded, /* skipInline */ true);
+        if (encoded) {
           newProps->encoded = std::move(encoded);
         }
       } catch (const std::exception& error) {
@@ -77,11 +79,11 @@ namespace expo::modules::v2::react::views {
     // back to JSI values in a runtime it can use on the current thread.
 
 #ifdef RN_SERIALIZABLE_STATE
-    // What Java gets as the view's `ReactStylesDiffMap`: the base view props, and in place of the
-    // view's own props the handle of their encoded form. They are never turned into `folly::dynamic`
-    // and then into a `ReadableNativeMap`.
+    // What Java gets as the view's `ReactStylesDiffMap`: the base view props, the view's inline props
+    // (strings, numbers and booleans) as they are, and in place of its other props the handle of their
+    // encoded form. Those are never turned into `folly::dynamic` and then into a `ReadableNativeMap`.
     newProps->initializeDynamicProps(sourceProps, rawProps, [&codec](const std::string& key) {
-      return codec.indexOf(key).has_value();
+      return codec.isEncoded(key);
     });
     // Only when they changed: a commit that leaves them alone shares them with `sourceProps`, so the
     // handle the view mounted last keeps resolving.

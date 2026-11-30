@@ -50,6 +50,18 @@ namespace expo::modules::v2::views {
     [[nodiscard]] std::optional<size_t> indexOf(std::string_view name) const;
 
     /**
+     * Whether the prop at [index] stays in the raw props as it is (a string, a number or a boolean),
+     * for the view manager to read there. Such props are never encoded.
+     */
+    [[nodiscard]] bool isInline(size_t index) const { return inline_[index]; }
+
+    /** Whether [name] is one of the view's props that travels encoded, so out of the raw props. */
+    [[nodiscard]] bool isEncoded(std::string_view name) const {
+      const auto index = indexOf(name);
+      return index.has_value() && !inline_[*index];
+    }
+
+    /**
      * Encodes [values], each the value of the prop at its index, on top of [previous] (null before the
      * first update). `null` and `undefined` reset a prop to its default; a value that doesn't encode
      * changes nothing. Returns null when nothing changed, so the caller keeps [previous].
@@ -60,16 +72,21 @@ namespace expo::modules::v2::views {
       const EncodedViewProps::Shared& previous
     ) const;
 
-    /** Picks the view's props out of [props] and encodes them like [encode]. */
+    /**
+     * Picks the view's props out of [props] and encodes them like [encode]. With [skipInline], inline
+     * props are left out: React Native carries them in the raw props.
+     */
     [[nodiscard]] EncodedViewProps::Shared encodeObject(
       facebook::jsi::Runtime& rt,
       const facebook::jsi::Object& props,
-      const EncodedViewProps::Shared& previous
+      const EncodedViewProps::Shared& previous,
+      bool skipInline = false
     ) const;
 
   private:
     std::vector<std::string> names_;
     std::vector<ExpectedType> types_;
+    std::vector<bool> inline_;
     std::unordered_map<std::string_view, size_t> indexes_;
   };
 } // namespace expo::modules::v2::views

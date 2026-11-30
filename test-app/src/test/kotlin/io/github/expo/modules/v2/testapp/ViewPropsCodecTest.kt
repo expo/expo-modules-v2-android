@@ -70,6 +70,9 @@ class ViewPropsCodecTest {
     init {
       ExpoHermes.ensureLoaded()
     }
+
+    private val NO_INDICES = IntArray(0)
+    private val NO_VALUES = arrayOfNulls<Any?>(0)
   }
 
   private val runtime = HermesRuntime()
@@ -90,7 +93,11 @@ class ViewPropsCodecTest {
     }
 
   private fun mount(owner: Long, mounted: MountedViewProps<CardProps>?) =
-    CardPropsDecoder.mount(ViewPropsNatives.handleOf(owner), mounted, ViewPropsNatives)
+    mountHandle(ViewPropsNatives.handleOf(owner), mounted)
+
+  /** Mounts the encoded props of [handle] as the UI thread does, for a view with no inline props. */
+  private fun mountHandle(handle: Long, mounted: MountedViewProps<CardProps>?) =
+    CardPropsDecoder.mountUpdate(handle, ViewPropsNatives, NO_INDICES, NO_VALUES, 0, mounted)
 
   @Test
   fun `a new view mounts the props React set over the defaults`() {
@@ -167,7 +174,7 @@ class ViewPropsCodecTest {
     owners -= owner
     ViewPropsNatives.releaseOwner(owner)
 
-    assertNull(CardPropsDecoder.mount(handle, null, ViewPropsNatives))
+    assertNull(mountHandle(handle, null))
     assertEquals("Next", mount(next, null)!!.newProps.title)
   }
 }

@@ -5,6 +5,7 @@ import io.github.expo.kolibri.binary.BinaryBuffer
 import io.github.expo.modules.v2.binary.newSharedView
 import io.github.expo.modules.v2.types.AnyType
 import io.github.expo.modules.v2.types.TypeCodesWriter
+import io.github.expo.modules.v2.types.TypeDescriptor
 import java.nio.BufferOverflowException
 
 /** One prop of a view: the name JavaScript sets it by, and the type its value is encoded as. */
@@ -41,37 +42,66 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
   /** The index of the prop named [name], or -1. */
   fun indexOf(name: String): Int = props.indexOfFirst { it.name == name }
 
+  /**
+   * How each prop travels, by index: [INLINE_NONE] for props encoded in the binary format, otherwise
+   * the kind of primitive that stays in the raw props React Native already hands Java (a string, a
+   * number or a boolean), which the view manager reads from there.
+   */
+  val inlineKinds: IntArray = IntArray(props.size) { inlineKindOf(props[it].type) }
+
   /** The props of a view that React set none of. */
   fun initial(): MountedViewProps<P> = MountedViewProps(this, defaults(), LongArray(props.size))
 
   /**
-   * Mounts the props [handle] stands for on top of [mounted], the props the view has (null for a new
-   * view). Returns null when there is nothing to do: the handle no longer resolves, because a later
-   * commit replaced those props and its mount item carries the newer handle, or no prop changed.
+   * Mounts one props update on top of [mounted], the props the view has (null for a new view): the
+   * encoded props [handle] stands for (0 when none changed), read through [reader], and the first
+   * [inlineCount] inline props, read from the raw props, at [inlineIndices] with [inlineValues]. A
+   * null inline value resets the prop.
+   *
+   * Returns null when there is nothing to do: no prop changed, or the handle no longer resolves and
+   * the update has no inline props. A handle stops resolving when a later commit replaced its props;
+   * that commit's mount item carries the newer handle.
    */
-  fun mount(handle: Long, mounted: MountedViewProps<P>?, reader: EncodedViewPropsReader): PropsDiff<P>? {
-    val buf = reader.readChanges(handle, mounted?.revisions) ?: return null
-    return mountChanges(buf, mounted)
-  }
-
-  /** Applies the entries `EncodedViewProps::writeChanges` wrote into [buf] on top of [mounted]. */
-  fun mountChanges(buf: BinaryBuffer, mounted: MountedViewProps<P>?): PropsDiff<P>? {
-    val count = buf.getInt()
+  fun mountUpdate(
+    handle: Long,
+    reader: EncodedViewPropsReader,
+    inlineIndices: IntArray,
+    inlineValues: Array<Any?>,
+    inlineCount: Int,
+    mounted: MountedViewProps<P>?
+  ): PropsDiff<P>? {
+    val buf = if (handle != 0L) reader.readChanges(handle, mounted?.revisions) else null
+    if (buf == null && inlineCount == 0) {
+      return null
+    }
+    val encodedCount = buf?.getInt() ?: 0
+    val count = encodedCount + inlineCount
     if (count == 0 && mounted != null) {
       return null
     }
     val indices = IntArray(count)
     val values = arrayOfNulls<Any?>(count)
-    val revisions = mounted?.revisions?.copyOf() ?: LongArray(props.size)
+    // Inline props have no revisions: the copy is only needed when an encoded prop changed.
+    val revisions = when {
+      mounted == null -> LongArray(props.size)
+      encodedCount > 0 -> mounted.revisions.copyOf()
+      else -> mounted.revisions
+    }
     var changed = 0L
-    for (i in 0 until count) {
-      val index = buf.getInt()
+    for (i in 0 until encodedCount) {
+      val index = buf!!.getInt()
       revisions[index] = buf.getLong()
       indices[i] = index
       values[i] = when (buf.getTag()) {
         ENTRY_VALUE -> props[index].type.anyConverter.readFromBuffer(buf)
         else -> null
       }
+      changed = changed or (1L shl index)
+    }
+    for (j in 0 until inlineCount) {
+      val index = inlineIndices[j]
+      indices[encodedCount + j] = index
+      values[encodedCount + j] = inlineValues[j]
       changed = changed or (1L shl index)
     }
     val base = mounted?.props ?: defaults()
@@ -85,7 +115,8 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
 
   /**
    * Writes the prop names and types into the shared bridge buffer, in the order native code indexes
-   * them: `count: i32, count x { name: string, typeCodes: intArray }`. Returns the payload's length.
+   * them: `count: i32, count x { name: string, typeCodes: intArray, inline: u8 }`. Returns the
+   * payload's length.
    */
   @Suppress("unused")
   @CalledFromNative(by = "expo-modules-v2/views/ViewPropsCodec.h")
@@ -99,6 +130,7 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
         codes.reset()
         prop.type.writeTypeCodes(codes)
         codes.writeTo(buf)
+        buf.putTag(if (inlineKindOf(prop.type) == INLINE_NONE) 0 else 1)
       }
     } catch (overflow: BufferOverflowException) {
       throw IllegalArgumentException("The view's props do not fit in the bridge buffer", overflow)
@@ -109,6 +141,30 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
   companion object {
     /** One bit for each prop in the 64-bit sets [PropsDiff.changedProps] holds. */
     const val MAX_PROPS = 64
+
+    /** The kinds of [inlineKinds]. */
+    const val INLINE_NONE = 0
+    const val INLINE_STRING = 1
+    const val INLINE_DOUBLE = 2
+    const val INLINE_FLOAT = 3
+    const val INLINE_INT = 4
+    const val INLINE_BOOLEAN = 5
+
+    /**
+     * Strings, numbers and booleans stay in the raw props: React Native hands Java those already, so
+     * reading them there costs less than encoding them and fetching the bytes over JNI.
+     */
+    private fun inlineKindOf(type: AnyType): Int {
+      val descriptor = type.descriptor as? TypeDescriptor.Simple ?: return INLINE_NONE
+      return when (descriptor.javaClass) {
+        String::class.java -> INLINE_STRING
+        Double::class.javaObjectType, Double::class.javaPrimitiveType -> INLINE_DOUBLE
+        Float::class.javaObjectType, Float::class.javaPrimitiveType -> INLINE_FLOAT
+        Int::class.javaObjectType, Int::class.javaPrimitiveType -> INLINE_INT
+        Boolean::class.javaObjectType, Boolean::class.javaPrimitiveType -> INLINE_BOOLEAN
+        else -> INLINE_NONE
+      }
+    }
 
     /** Entry tags of the payload, as `EncodedViewProps::kEntryValue`/`kEntryReset` write them. */
     const val ENTRY_VALUE = 1

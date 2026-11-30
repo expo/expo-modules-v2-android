@@ -1,6 +1,7 @@
 #include <expo-modules-v2/views/ViewPropsNatives.h>
 
-#include <vector>
+#include <algorithm>
+#include <array>
 
 #include <kolibri/binary/BinaryBuffer.h>
 
@@ -16,18 +17,15 @@ namespace expo::modules::v2::views {
      * bridge buffer. Returns the payload's length, or -1 when the handle no longer resolves.
      */
     jint readChanges(JNIEnv* env, jlong handle, jlongArray mountedRevisions) {
-      const EncodedViewProps::Shared props = EncodedViewProps::lookup(handle);
-      if (!props) {
-        return -1;
-      }
-
-      std::vector<int64_t> mounted;
+      // A view has at most `ViewPropsDecoder.MAX_PROPS` props, so its revisions fit on the stack.
+      std::array<int64_t, 64> mounted{};
+      size_t mountedCount = 0;
       if (mountedRevisions != nullptr) {
-        mounted.resize(static_cast<size_t>(env->GetArrayLength(mountedRevisions)));
+        mountedCount = std::min(static_cast<size_t>(env->GetArrayLength(mountedRevisions)), mounted.size());
         env->GetLongArrayRegion(
           mountedRevisions,
           0,
-          static_cast<jsize>(mounted.size()),
+          static_cast<jsize>(mountedCount),
           reinterpret_cast<jlong*>(mounted.data())
         );
       }
@@ -38,7 +36,15 @@ namespace expo::modules::v2::views {
       }
       kolibri::binary::BinaryBuffer& out = claim.buffer();
       out.clear();
-      props->writeChanges(out, mounted.empty() ? nullptr : mounted.data(), mounted.size());
+      const int64_t written = EncodedViewProps::writeChangesOf(
+        handle,
+        out,
+        mountedCount == 0 ? nullptr : mounted.data(),
+        mountedCount
+      );
+      if (written < 0) {
+        return -1;
+      }
       return static_cast<jint>(out.size());
     }
   } // namespace

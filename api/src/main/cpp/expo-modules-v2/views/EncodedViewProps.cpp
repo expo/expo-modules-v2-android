@@ -1,19 +1,22 @@
 #include <expo-modules-v2/views/EncodedViewProps.h>
 
+#include <array>
 #include <atomic>
+#include <cstring>
 #include <mutex>
+#include <new>
 #include <unordered_map>
-#include <utility>
 
 namespace expo::modules::v2::views {
   namespace {
     /**
-     * Handle -> instance. Leaked on purpose: instances can be released by threads that outlive static
+     * Handle -> instance. It doesn't own the instances: an instance removes itself in its destructor,
+     * under the same lock. Leaked on purpose: instances can be released by threads that outlive static
      * destruction at process exit.
      */
     struct Registry {
       std::mutex mutex;
-      std::unordered_map<int64_t, std::weak_ptr<const EncodedViewProps>> entries;
+      std::unordered_map<int64_t, const EncodedViewProps*> entries;
     };
 
     Registry& registry() {
@@ -23,49 +26,122 @@ namespace expo::modules::v2::views {
 
     std::atomic<int64_t> nextHandle{1};
     std::atomic<int64_t> revisionCounter{0};
+
+    /** A view has at most 64 props: `ViewPropsDecoder.MAX_PROPS`. */
+    constexpr size_t kMaxProps = 64;
+
+    template<typename T>
+    T readAt(const uint8_t* at) {
+      T value;
+      std::memcpy(&value, at, sizeof(T));
+      return value;
+    }
+
+    template<typename T>
+    void writeAt(uint8_t* at, const T value) {
+      std::memcpy(at, &value, sizeof(T));
+    }
   } // namespace
 
-  EncodedViewProps::EncodedViewProps(
-    const int64_t handle,
-    std::vector<SharedSegment> segments,
-    std::vector<int64_t> revisions
-  )
-    : handle_(handle), segments_(std::move(segments)), revisions_(std::move(revisions)) {}
-
-  EncodedViewProps::Shared EncodedViewProps::create(
-    std::vector<SharedSegment> segments,
-    std::vector<int64_t> revisions
-  ) {
-    const int64_t handle = nextHandle.fetch_add(1, std::memory_order_relaxed);
-    Shared instance(new EncodedViewProps(handle, std::move(segments), std::move(revisions)));
-
-    Registry& table = registry();
-    std::lock_guard lock(table.mutex);
-    table.entries.emplace(handle, instance);
-    return instance;
-  }
-
   EncodedViewProps::~EncodedViewProps() {
-    // A lookup that races this destructor finds the weak reference already expired, so it can't
-    // revive the instance; erasing only keeps the table small.
+    // A lookup that holds the lock reads this instance before the lock is ours, while its memory is
+    // still allocated. Erasing under the lock keeps any later lookup from finding it.
     Registry& table = registry();
     std::lock_guard lock(table.mutex);
     table.entries.erase(handle_);
   }
 
-  EncodedViewProps::Shared EncodedViewProps::lookup(const int64_t handle) {
+  int64_t EncodedViewProps::revisionAt(const size_t index) const {
+    return readAt<int64_t>(block() + index * sizeof(int64_t));
+  }
+
+  uint32_t EncodedViewProps::offsetAt(const size_t index) const {
+    return readAt<uint32_t>(block() + offsetsAt(propCount_) + index * sizeof(uint32_t));
+  }
+
+  EncodedViewProps::Shared EncodedViewProps::create(
+    const EncodedViewProps* previous,
+    const size_t propCount,
+    const int64_t revision,
+    const Change* changes,
+    const size_t changeCount
+  ) {
+    std::array<int, kMaxProps> changeOf{};
+    changeOf.fill(-1);
+    for (size_t i = 0; i < changeCount; i++) {
+      changeOf[changes[i].index] = static_cast<int>(i);
+    }
+    const auto previousHas = [&](const size_t index) {
+      return previous != nullptr && index < previous->propCount_;
+    };
+
+    size_t byteCount = 0;
+    for (size_t index = 0; index < propCount; index++) {
+      if (const int change = changeOf[index]; change >= 0) {
+        byteCount += changes[change].reset ? 0 : changes[change].size;
+      } else if (previousHas(index)) {
+        byteCount += previous->offsetAt(index + 1) - previous->offsetAt(index);
+      }
+    }
+
+    const size_t blockSize = bytesAt(propCount) + byteCount;
+    void* memory = ::operator new(sizeof(EncodedViewProps) + blockSize);
+    const int64_t handle = nextHandle.fetch_add(1, std::memory_order_relaxed);
+    auto* instance = new (memory) EncodedViewProps(handle, propCount);
+
+    uint8_t* block = instance->block();
+    uint8_t* const bytes = block + bytesAt(propCount);
+    uint32_t offset = 0;
+    for (size_t index = 0; index < propCount; index++) {
+      int64_t propRevision = 0;
+      State state = kUnset;
+      const uint8_t* source = nullptr;
+      size_t size = 0;
+      if (const int change = changeOf[index]; change >= 0) {
+        propRevision = revision;
+        state = changes[change].reset ? kReset : kValue;
+        source = changes[change].bytes;
+        size = changes[change].reset ? 0 : changes[change].size;
+      } else if (previousHas(index)) {
+        propRevision = previous->revisionAt(index);
+        state = previous->stateAt(index);
+        source = previous->bytes() + previous->offsetAt(index);
+        size = previous->offsetAt(index + 1) - previous->offsetAt(index);
+      }
+      writeAt<int64_t>(block + index * sizeof(int64_t), propRevision);
+      writeAt<uint32_t>(block + offsetsAt(propCount) + index * sizeof(uint32_t), offset);
+      block[statesAt(propCount) + index] = state;
+      if (size > 0) {
+        std::memcpy(bytes + offset, source, size);
+        offset += static_cast<uint32_t>(size);
+      }
+    }
+    writeAt<uint32_t>(block + offsetsAt(propCount) + propCount * sizeof(uint32_t), offset);
+
+    Shared shared(instance, [](const EncodedViewProps* props) {
+      props->~EncodedViewProps();
+      ::operator delete(const_cast<EncodedViewProps*>(props));
+    });
+
+    Registry& table = registry();
+    std::lock_guard lock(table.mutex);
+    table.entries.emplace(handle, instance);
+    return shared;
+  }
+
+  int64_t EncodedViewProps::writeChangesOf(
+    const int64_t handle,
+    kolibri::binary::BinaryBuffer& out,
+    const int64_t* mounted,
+    const size_t mountedCount
+  ) {
     Registry& table = registry();
     std::lock_guard lock(table.mutex);
     const auto entry = table.entries.find(handle);
     if (entry == table.entries.end()) {
-      return nullptr;
+      return -1;
     }
-    return entry->second.lock();
-  }
-
-  const EncodedViewProps::SharedSegment& EncodedViewProps::resetSegment() {
-    static const SharedSegment segment = std::make_shared<const Segment>(Segment{.reset = true, .bytes = {}});
-    return segment;
+    return static_cast<int64_t>(entry->second->writeChanges(out, mounted, mountedCount));
   }
 
   int64_t EncodedViewProps::nextRevision() {
@@ -81,19 +157,20 @@ namespace expo::modules::v2::views {
     out.write<int32_t>(0);
 
     size_t count = 0;
-    for (size_t index = 0; index < segments_.size(); index++) {
+    for (size_t index = 0; index < propCount_; index++) {
       const int64_t mountedRevision = mounted != nullptr && index < mountedCount ? mounted[index] : 0;
-      if (revisions_[index] == mountedRevision) {
+      const int64_t revision = revisionAt(index);
+      if (revision == mountedRevision) {
         continue;
       }
-      const Segment& segment = *segments_[index];
       out.write<int32_t>(static_cast<int32_t>(index));
-      out.write<int64_t>(revisions_[index]);
-      if (segment.reset) {
+      out.write<int64_t>(revision);
+      if (stateAt(index) == kReset) {
         out.write<uint8_t>(kEntryReset);
       } else {
         out.write<uint8_t>(kEntryValue);
-        out.writeBytes(segment.bytes.data(), segment.bytes.size());
+        const uint32_t start = offsetAt(index);
+        out.writeBytes(bytes() + start, offsetAt(index + 1) - start);
       }
       count++;
     }

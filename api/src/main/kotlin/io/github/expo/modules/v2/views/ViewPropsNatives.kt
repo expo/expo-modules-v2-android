@@ -39,8 +39,14 @@ object ViewPropsNatives : EncodedViewPropsReader {
     if (length < 0) {
       return null
     }
-    return BinaryBuffer.newSharedView().rewind(length)
+    return sharedViews.get()!!.rewind(length)
   }
+
+  /**
+   * One view of each thread's bridge buffer, made once. The bridge buffer of a thread never moves,
+   * so a view made from it stays valid; [readChanges] only rewinds it.
+   */
+  private val sharedViews = ThreadLocal.withInitial { BinaryBuffer.newSharedView() }
 
   /** Creates the native codec for [decoder] and returns its address. Free it with [destroyCodec]. */
   fun createCodec(decoder: ViewPropsDecoder<*>): Long = nativeCreateCodec(decoder)
