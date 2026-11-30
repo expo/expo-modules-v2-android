@@ -72,15 +72,11 @@ namespace expo::modules::v2::views {
       const EncodedViewProps::Shared& previous
     ) const;
 
-    /**
-     * Picks the view's props out of [props] and encodes them like [encode]. With [skipInline], inline
-     * props are left out: React Native carries them in the raw props.
-     */
+    /** Picks the view's props out of [props] and encodes them like [encode]. */
     [[nodiscard]] EncodedViewProps::Shared encodeObject(
       facebook::jsi::Runtime& rt,
       const facebook::jsi::Object& props,
-      const EncodedViewProps::Shared& previous,
-      bool skipInline = false
+      const EncodedViewProps::Shared& previous
     ) const;
 
   private:

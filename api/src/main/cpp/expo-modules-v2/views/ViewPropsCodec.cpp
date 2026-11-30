@@ -114,8 +114,7 @@ namespace expo::modules::v2::views {
   EncodedViewProps::Shared ViewPropsCodec::encodeObject(
     facebook::jsi::Runtime& rt,
     const facebook::jsi::Object& props,
-    const EncodedViewProps::Shared& previous,
-    const bool skipInline
+    const EncodedViewProps::Shared& previous
   ) const {
     const facebook::jsi::Array names = props.getPropertyNames(rt);
     const size_t count = names.size(rt);
@@ -123,7 +122,7 @@ namespace expo::modules::v2::views {
     std::vector<std::pair<size_t, facebook::jsi::Value>> values;
     for (size_t i = 0; i < count; i++) {
       const facebook::jsi::String name = names.getValueAtIndex(rt, i).getString(rt);
-      if (const auto index = indexOf(name.utf8(rt)); index && !(skipInline && inline_[*index])) {
+      if (const auto index = indexOf(name.utf8(rt))) {
         values.emplace_back(*index, props.getProperty(rt, name));
       }
     }
