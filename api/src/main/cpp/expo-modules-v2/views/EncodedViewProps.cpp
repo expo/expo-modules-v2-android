@@ -7,6 +7,8 @@
 #include <mutex>
 #include <new>
 #include <unordered_map>
+#include <utility>
+#include <vector>
 
 namespace expo::modules::v2::views {
   namespace {
@@ -18,7 +20,19 @@ namespace expo::modules::v2::views {
     struct Registry {
       std::mutex mutex;
       std::unordered_map<int64_t, const EncodedViewProps*> entries;
+      /**
+       * Memory of the instances made since the UI thread last read one: each block and its table
+       * entry, which the JS thread just wrote, so they are cold on the UI thread. The first read of a
+       * mount prefetches them all at once, so the misses overlap where one read at a time takes them
+       * one after another. Prefetching memory that was freed in the meantime does no harm.
+       */
+      std::vector<std::pair<const void*, size_t>> recent;
     };
+
+    /** How many recent instances the registry keeps for a prefetch, and how much of each it touches. */
+    constexpr size_t kMaxRecent = 1024;
+    constexpr size_t kPrefetchBytes = 512;
+    constexpr size_t kCacheLine = 64;
 
     Registry& registry() {
       static auto* instance = new Registry();
@@ -148,7 +162,11 @@ namespace expo::modules::v2::views {
 
     Registry& table = registry();
     std::lock_guard lock(table.mutex);
-    table.entries.emplace(handle, instance);
+    const auto [entry, inserted] = table.entries.emplace(handle, instance);
+    if (table.recent.size() + 2 <= kMaxRecent) {
+      table.recent.emplace_back(instance, sizeof(EncodedViewProps) + blockSize);
+      table.recent.emplace_back(&*entry, sizeof(*entry));
+    }
     return shared;
   }
 
@@ -160,6 +178,15 @@ namespace expo::modules::v2::views {
   ) {
     Registry& table = registry();
     std::lock_guard lock(table.mutex);
+    if (!table.recent.empty()) {
+      for (const auto& [address, size] : table.recent) {
+        const auto* bytes = static_cast<const uint8_t*>(address);
+        for (size_t offset = 0; offset < size && offset < kPrefetchBytes; offset += kCacheLine) {
+          __builtin_prefetch(bytes + offset, 0, 3);
+        }
+      }
+      table.recent.clear();
+    }
     const auto entry = table.entries.find(handle);
     if (entry == table.entries.end()) {
       return -1;
