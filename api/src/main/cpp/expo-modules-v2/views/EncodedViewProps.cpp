@@ -2,6 +2,7 @@
 
 #include <array>
 #include <atomic>
+#include <cstdlib>
 #include <cstring>
 #include <mutex>
 #include <new>
@@ -55,6 +56,15 @@ namespace expo::modules::v2::views {
     return readAt<int64_t>(block() + index * sizeof(int64_t));
   }
 
+  const EncodedViewProps::SharedBytes& EncodedViewProps::sharedAt(const size_t index) const {
+    for (const auto& [propIndex, bytes] : shared_) {
+      if (propIndex == index) {
+        return bytes;
+      }
+    }
+    std::abort();
+  }
+
   uint32_t EncodedViewProps::offsetAt(const size_t index) const {
     return readAt<uint32_t>(block() + offsetsAt(propCount_) + index * sizeof(uint32_t));
   }
@@ -75,10 +85,12 @@ namespace expo::modules::v2::views {
       return previous != nullptr && index < previous->propCount_;
     };
 
+    // Only bytes that stay inline count: a large prop gets a buffer of its own.
     size_t byteCount = 0;
     for (size_t index = 0; index < propCount; index++) {
       if (const int change = changeOf[index]; change >= 0) {
-        byteCount += changes[change].reset ? 0 : changes[change].size;
+        const size_t size = changes[change].reset ? 0 : changes[change].size;
+        byteCount += size > kSharedThreshold ? 0 : size;
       } else if (previousHas(index)) {
         byteCount += previous->offsetAt(index + 1) - previous->offsetAt(index);
       }
@@ -88,6 +100,12 @@ namespace expo::modules::v2::views {
     void* memory = ::operator new(sizeof(EncodedViewProps) + blockSize);
     const int64_t handle = nextHandle.fetch_add(1, std::memory_order_relaxed);
     auto* instance = new (memory) EncodedViewProps(handle, propCount);
+    // Owned from here on, so nothing below leaks it if it throws. The destructor erases a handle that
+    // isn't registered yet without harm.
+    Shared shared(instance, [](const EncodedViewProps* props) {
+      props->~EncodedViewProps();
+      ::operator delete(const_cast<EncodedViewProps*>(props));
+    });
 
     uint8_t* block = instance->block();
     uint8_t* const bytes = block + bytesAt(propCount);
@@ -102,11 +120,21 @@ namespace expo::modules::v2::views {
         state = changes[change].reset ? kReset : kValue;
         source = changes[change].bytes;
         size = changes[change].reset ? 0 : changes[change].size;
+        if (size > kSharedThreshold) {
+          instance->shared_.emplace_back(index, std::make_shared<const std::vector<uint8_t>>(source, source + size));
+          state = kSharedValue;
+          size = 0;
+        }
       } else if (previousHas(index)) {
         propRevision = previous->revisionAt(index);
         state = previous->stateAt(index);
-        source = previous->bytes() + previous->offsetAt(index);
-        size = previous->offsetAt(index + 1) - previous->offsetAt(index);
+        if (state == kSharedValue) {
+          // Shared, not copied: the reason a large prop has a buffer of its own.
+          instance->shared_.emplace_back(index, previous->sharedAt(index));
+        } else {
+          source = previous->bytes() + previous->offsetAt(index);
+          size = previous->offsetAt(index + 1) - previous->offsetAt(index);
+        }
       }
       writeAt<int64_t>(block + index * sizeof(int64_t), propRevision);
       writeAt<uint32_t>(block + offsetsAt(propCount) + index * sizeof(uint32_t), offset);
@@ -117,11 +145,6 @@ namespace expo::modules::v2::views {
       }
     }
     writeAt<uint32_t>(block + offsetsAt(propCount) + propCount * sizeof(uint32_t), offset);
-
-    Shared shared(instance, [](const EncodedViewProps* props) {
-      props->~EncodedViewProps();
-      ::operator delete(const_cast<EncodedViewProps*>(props));
-    });
 
     Registry& table = registry();
     std::lock_guard lock(table.mutex);
@@ -165,8 +188,13 @@ namespace expo::modules::v2::views {
       }
       out.write<int32_t>(static_cast<int32_t>(index));
       out.write<int64_t>(revision);
-      if (stateAt(index) == kReset) {
+      const State state = stateAt(index);
+      if (state == kReset) {
         out.write<uint8_t>(kEntryReset);
+      } else if (state == kSharedValue) {
+        out.write<uint8_t>(kEntryValue);
+        const SharedBytes& shared = sharedAt(index);
+        out.writeBytes(shared->data(), shared->size());
       } else {
         out.write<uint8_t>(kEntryValue);
         const uint32_t start = offsetAt(index);

@@ -109,6 +109,21 @@ class ViewPropsCodecTest {
   }
 
   @Test
+  fun `a large prop stays with the props that don't change it`() {
+    val tags = (0 until 300).map { "tag-$it" }
+    val first = commit("{ tags: Array.from({ length: 300 }, (_, i) => 'tag-' + i) }")
+    val mounted = mount(first, null)!!.new
+    val second = commit("{ radius: 8 }", first)
+
+    val update = mount(second, mounted)!!
+    assertEquals(listOf("radius"), update.changedNames)
+    assertEquals(tags, update.newProps.tags)
+
+    // A view that mounts the later props first still gets the large prop.
+    assertEquals(CardProps(radius = 8.0, tags = tags), mount(second, null)!!.newProps)
+  }
+
+  @Test
   fun `props that are not the view's own are not encoded`() {
     // Base view props such as `opacity` are React Native's; with none of the view's own, nothing is
     // encoded and the props keep what they had.

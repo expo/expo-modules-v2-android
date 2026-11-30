@@ -3,6 +3,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include <kolibri/binary/BinaryBuffer.h>
 
@@ -14,7 +16,9 @@ namespace expo::modules::v2::views {
    *
    * One instance is one allocation: the object, then the revision, the state and the bytes of each
    * prop. The UI thread reads an instance the JS thread has just written, so its memory is cold there;
-   * keeping it in one block keeps a mount to a few cache lines.
+   * keeping it in one block keeps a mount to a few cache lines. A prop larger than
+   * [kSharedThreshold] is the exception: its bytes live in a buffer of their own, which the next
+   * instances share while the prop doesn't change, so a commit doesn't copy them.
    *
    * The props object Fabric gives Java carries only this object's [handle]. When the UI thread mounts
    * the props, [writeChangesOf] finds the object by its handle and writes the changed props. The table
@@ -29,6 +33,9 @@ namespace expo::modules::v2::views {
     /** The tag of an entry that carries a value; one that resets carries no bytes. */
     static constexpr uint8_t kEntryValue = 1;
     static constexpr uint8_t kEntryReset = 0;
+
+    /** Props larger than this many bytes get a buffer of their own, shared between commits. */
+    static constexpr size_t kSharedThreshold = 1024;
 
     /** One prop that an update changes: a reset to its default, or its new value's bytes. */
     struct Change {
@@ -90,7 +97,9 @@ namespace expo::modules::v2::views {
 
   private:
     /** What a prop holds: never set, a value, or a reset to its default. */
-    enum State : uint8_t { kUnset = 0, kValue = 1, kReset = 2 };
+    enum State : uint8_t { kUnset = 0, kValue = 1, kReset = 2, kSharedValue = 3 };
+
+    using SharedBytes = std::shared_ptr<const std::vector<uint8_t>>;
 
     EncodedViewProps(int64_t handle, size_t propCount) : handle_(handle), propCount_(propCount) {}
 
@@ -105,7 +114,12 @@ namespace expo::modules::v2::views {
     [[nodiscard]] State stateAt(size_t index) const { return static_cast<State>(block()[statesAt(propCount_) + index]); }
     [[nodiscard]] const uint8_t* bytes() const { return block() + bytesAt(propCount_); }
 
+    /** The buffer of the prop at [index], whose state is [kSharedValue]. */
+    [[nodiscard]] const SharedBytes& sharedAt(size_t index) const;
+
     const int64_t handle_;
     const size_t propCount_;
+    /** The props in buffers of their own, by prop index. Few: only props above the threshold. */
+    std::vector<std::pair<size_t, SharedBytes>> shared_;
   };
 } // namespace expo::modules::v2::views
