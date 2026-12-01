@@ -50,3 +50,59 @@ class PrimitiveArrayListTest {
     assertFailsWith<IndexOutOfBoundsException> { list[-1] }
   }
 }
+
+class PrimitiveArrayListMutationTest {
+  @Test
+  fun `stays consistent through a mix of changes`() {
+    val list = IntArrayList(intArrayOf(1000, 2000, 3000))
+    repeat(2) { list.sum() }
+
+    list[0] = 1001
+    list.add(1, 1500)
+    list.add(4000)
+    assertEquals(2000, list.removeAt(2))
+    repeat(10) { list.add(5000 + it) }
+
+    val expected = listOf(1001, 1500, 3000, 4000) + (5000 until 5010)
+    assertEquals(expected, list)
+    assertEquals(expected, list.toList())
+    assertEquals(expected.hashCode(), list.hashCode())
+  }
+
+  @Test
+  fun `iterator removes and detects concurrent changes`() {
+    val list = LongArrayList(longArrayOf(1L, 2L, 3L, 4L))
+    val iterator = list.iterator()
+    while (iterator.hasNext()) {
+      if (iterator.next() % 2L == 0L) iterator.remove()
+    }
+    assertEquals(listOf(1L, 3L), list)
+    assertFailsWith<IllegalStateException> { list.iterator().remove() }
+
+    assertFailsWith<ConcurrentModificationException> {
+      for (value in list) list.add(value)
+    }
+    assertFailsWith<NoSuchElementException> { LongArrayList(LongArray(0)).iterator().next() }
+  }
+
+  @Test
+  fun `clear empties the list and it can grow again`() {
+    val list = FloatArrayList(floatArrayOf(1f, 2f, 3f))
+    repeat(2) { list.sum() }
+    list.clear()
+    assertEquals(emptyList(), list)
+
+    list.add(4f)
+    list.add(5f)
+    assertEquals(listOf(4f, 5f), list)
+    assertEquals(4f, list[0])
+  }
+
+  @Test
+  fun `primitive values cover only the elements, not the spare room`() {
+    val list = DoubleArrayList(doubleArrayOf(1.0, 2.0))
+    list.add(3.0)
+
+    assertEquals(listOf(1.0, 2.0, 3.0), list.primitiveValues().toList())
+  }
+}
