@@ -1,6 +1,7 @@
 package io.github.expo.modules.v2.converters
 
 import io.github.expo.modules.v2.binary.BinaryValueCodec
+import io.github.expo.modules.v2.binary.getShortString
 import io.github.expo.modules.v2.types.CppType
 import io.github.expo.kolibri.binary.BinaryBuffer
 
@@ -132,7 +133,7 @@ internal class StringConverter(
     buf.putString(value)
   }
 
-  override fun readValue(buf: BinaryBuffer): String = buf.getString()
+  override fun readValue(buf: BinaryBuffer): String = buf.getShortString()
 }
 
 internal class UnitConverter(
