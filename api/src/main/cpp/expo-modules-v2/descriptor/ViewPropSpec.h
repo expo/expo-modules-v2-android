@@ -12,11 +12,5 @@ namespace expo::modules::v2::descriptor {
 
     /** The type the prop's value is encoded as. */
     ExpectedType type;
-
-    /**
-     * Whether the prop stays in the raw props as it is (a string, a number or a boolean), for the
-     * view manager to read there. Such a prop is never encoded.
-     */
-    bool isInline = false;
   };
 } // namespace expo::modules::v2::descriptor

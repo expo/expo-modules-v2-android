@@ -34,7 +34,7 @@ namespace expo::modules::v2::react::views {
 
       auto flavor = ExpoViewFlavor::makeExpoViewFlavor(
         name,
-        std::make_shared<const ViewPropsCodec>(kolibri::UnownedRef<JViewPropsDecoder>(decoder)->encodeSpec(env))
+        std::make_shared<const ViewPropsCodec>(env, decoder)
       );
       flavors.emplace(std::move(name), flavor);
 

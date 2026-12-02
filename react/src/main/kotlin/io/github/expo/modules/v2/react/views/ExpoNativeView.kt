@@ -2,7 +2,6 @@ package io.github.expo.modules.v2.react.views
 
 import android.content.Context
 import android.widget.FrameLayout
-import io.github.expo.modules.v2.views.EncodedViewPropsReader
 import io.github.expo.modules.v2.views.MountedViewProps
 import io.github.expo.modules.v2.views.PropsDiff
 import io.github.expo.modules.v2.views.ViewPropsDecoder
@@ -24,30 +23,11 @@ abstract class ExpoNativeView<P : Any>(
   open fun didUpdateProps(diff: PropsDiff<P>) = Unit
 
   /**
-   * Mounts one props update: the encoded props [handle] stands for (0 when none changed), and the
-   * first [inlineCount] inline props the view manager read from the raw props. When the handle no
-   * longer resolves, the inline props still mount; a later update brings the encoded ones.
+   * Mounts the props staged under [handle] (0 when the view has none), when they are not the ones the
+   * view has. A released handle mounts nothing; a later update brings newer props.
    */
-  internal fun mountUpdate(
-    handle: Long,
-    inlineIndices: IntArray,
-    inlineValues: Array<Any?>,
-    inlineCount: Int,
-    decoder: ViewPropsDecoder<P>,
-    reader: EncodedViewPropsReader
-  ) {
-    val propsDiff = decoder.mountUpdate(
-      handle,
-      reader,
-      inlineIndices,
-      inlineValues,
-      inlineCount,
-      mountedProps
-    )
-
-    if (propsDiff != null) {
-      apply(propsDiff)
-    }
+  internal fun mount(handle: Long, decoder: ViewPropsDecoder<P>) {
+    decoder.mount(handle, mountedProps)?.let(::apply)
   }
 
   /** Gives a view that React set none of the props of its defaults, once. */

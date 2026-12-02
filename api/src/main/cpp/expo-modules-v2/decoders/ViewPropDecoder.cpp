@@ -12,12 +12,10 @@ namespace expo::modules::v2::decoders {
   descriptor::ViewPropSpec decodeViewPropSpec(kolibri::binary::Reader& reader) {
     std::string name = reader.readString();
     ExpectedType type = decodeExpectedType(reader, /* allowBufferedHead */ true);
-    const bool isInline = reader.read<uint8_t>() != 0;
 
     return descriptor::ViewPropSpec{
       .name = std::move(name),
       .type = std::move(type),
-      .isInline = isInline,
     };
   }
 

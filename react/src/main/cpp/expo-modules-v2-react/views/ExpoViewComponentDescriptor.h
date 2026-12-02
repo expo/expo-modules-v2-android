@@ -7,20 +7,20 @@
 #include <react/renderer/componentregistry/ComponentDescriptorProvider.h>
 #include <react/renderer/core/ConcreteComponentDescriptor.h>
 
-#include <expo-modules-v2/views/EncodedViewProps.h>
+#include <expo-modules-v2/views/StagedViewProps.h>
 #include <expo-modules-v2/views/ViewPropsCodec.h>
 
 #include "ExpoViewFlavor.h"
 
 namespace expo::modules::v2::react::views {
-  using v2::views::EncodedViewProps;
+  using v2::views::StagedViewProps;
   using v2::views::ViewPropsCodec;
 
   /**
-   * The key of the raw props Java gets that carries the handle of the view's encoded props. Must stay
-   * in sync with `ExpoViewManager.ENCODED_PROPS_KEY`.
+   * The key of the raw props Java gets that carries the handle of the view's staged props. Must stay
+   * in sync with `ExpoViewManager.PROPS_HANDLE_KEY`.
    */
-  inline constexpr const char* kEncodedPropsKey = "__expoViewProps";
+  inline constexpr const char* kPropsHandleKey = "__expoViewProps";
 
   class ExpoViewProps final : public facebook::react::ViewProps {
   public:
@@ -31,11 +31,14 @@ namespace expo::modules::v2::react::views {
       const ExpoViewProps& sourceProps,
       const facebook::react::RawProps& rawProps
     )
-      : facebook::react::ViewProps(context, sourceProps, rawProps), encoded(sourceProps.encoded) {
+      : facebook::react::ViewProps(context, sourceProps, rawProps), staged(sourceProps.staged) {
     }
 
-    /** Null until a prop of the view is set: the view then has the decoder's defaults. */
-    EncodedViewProps::Shared encoded;
+    /**
+     * The view's own props, staged in Kotlin by the commit that last changed them. Null until a prop
+     * of the view is set: the view then has the decoder's defaults.
+     */
+    StagedViewProps::Shared staged;
   };
 
   extern const char ExpoViewComponentName[];

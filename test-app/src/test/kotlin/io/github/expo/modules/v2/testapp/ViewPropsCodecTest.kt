@@ -9,6 +9,7 @@ import io.github.expo.modules.v2.views.MountedViewProps
 import io.github.expo.modules.v2.views.ViewPropSpec
 import io.github.expo.modules.v2.views.ViewPropsDecoder
 import io.github.expo.modules.v2.views.ViewPropsNatives
+import io.github.expo.modules.v2.views.ViewPropsStage
 import kotlin.test.AfterTest
 import kotlin.test.Test
 import kotlin.test.assertEquals
@@ -57,47 +58,43 @@ private object CardPropsDecoder : ViewPropsDecoder<CardProps>(
     }
     return CardProps(title, radius, tags)
   }
+
+  override fun changedMask(old: CardProps, new: CardProps): Long =
+    (if (old.title != new.title) 1L shl TITLE else 0L) or
+      (if (old.radius != new.radius) 1L shl RADIUS else 0L) or
+      (if (old.tags !== new.tags) 1L shl TAGS else 0L)
 }
 
 /**
  * PROTOTYPE. Runs JavaScript props objects through the native codec - what `cloneProps` runs on
  * Android - and mounts them the way the UI thread does, against Hermes and without React Native.
- *
- * An "owner" stands in for the Fabric props object that keeps encoded props alive.
  */
 class ViewPropsCodecTest {
   companion object {
     init {
       ExpoHermes.ensureLoaded()
     }
-
-    private val NO_INDICES = IntArray(0)
-    private val NO_VALUES = arrayOfNulls<Any?>(0)
   }
 
   private val runtime = HermesRuntime()
   private val codec = ViewPropsNatives.createCodec(CardPropsDecoder)
-  private val owners = mutableListOf<Long>()
+  private val handles = mutableListOf<Long>()
 
   @AfterTest
   fun tearDown() {
-    owners.forEach(ViewPropsNatives::releaseOwner)
+    handles.forEach(ViewPropsStage::release)
     ViewPropsNatives.destroyCodec(codec)
     runtime.close()
   }
 
   /** Commits [source] on top of [previous], as `cloneProps` does. 0 when no prop of the view changed. */
   private fun commit(source: String, previous: Long = 0): Long =
-    ViewPropsNatives.encodeForTesting(codec, runtime.evaluate("($source)"), previous).also {
-      if (it != 0L) owners += it
+    ViewPropsNatives.stageForTesting(codec, runtime.evaluate("($source)"), previous).also {
+      if (it != 0L) handles += it
     }
 
-  private fun mount(owner: Long, mounted: MountedViewProps<CardProps>?) =
-    mountHandle(ViewPropsNatives.handleOf(owner), mounted)
-
-  /** Mounts the encoded props of [handle] as the UI thread does, for a view with no inline props. */
-  private fun mountHandle(handle: Long, mounted: MountedViewProps<CardProps>?) =
-    CardPropsDecoder.mountUpdate(handle, ViewPropsNatives, NO_INDICES, NO_VALUES, 0, mounted)
+  /** Mounts the props of [handle] as the UI thread does. */
+  private fun mount(handle: Long, mounted: MountedViewProps<CardProps>?) = CardPropsDecoder.mount(handle, mounted)
 
   @Test
   fun `a new view mounts the props React set over the defaults`() {
@@ -134,7 +131,7 @@ class ViewPropsCodecTest {
   }
 
   @Test
-  fun `a mount reads only what changed since the mounted props`() {
+  fun `a mount reports only what changed since the mounted props`() {
     val first = commit("{ title: 'Card', tags: ['a'] }")
     val mounted = mount(first, null)!!.new
 
@@ -164,17 +161,20 @@ class ViewPropsCodecTest {
 
   @Test
   fun `a handle stops resolving once its props are freed`() {
-    val owner = commit("{ title: 'Card' }")
-    val handle = ViewPropsNatives.handleOf(owner)
-    val next = commit("{ title: 'Next' }", owner)
-    assertNotEquals(handle, ViewPropsNatives.handleOf(next))
+    val handle = commit("{ title: 'Card' }")
+    val next = commit("{ title: 'Next' }", handle)
+    assertNotEquals(handle, next)
 
-    // Fabric frees props a later commit replaced. Their mount item finds nothing and the view waits for
-    // the later one, which reads every change since what the view has.
-    owners -= owner
-    ViewPropsNatives.releaseOwner(owner)
+    // Fabric frees props a later commit replaced. The next commit that stages props releases them;
+    // their mount item finds nothing, and the view waits for the later one.
+    handles -= handle
+    ViewPropsNatives.releaseForTesting(handle)
+    val sizeBefore = ViewPropsStage.size
+    val other = commit("{ radius: 2 }")
 
-    assertNull(mountHandle(handle, null))
+    assertEquals(sizeBefore, ViewPropsStage.size)
+    assertNull(mount(handle, null))
     assertEquals("Next", mount(next, null)!!.newProps.title)
+    assertEquals(2.0, mount(other, null)!!.newProps.radius)
   }
 }

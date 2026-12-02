@@ -60,36 +60,35 @@ namespace expo::modules::v2::react::views {
     if (const auto jsiProps = jsiRawProps(rawProps)) {
       facebook::jsi::Runtime& rt = jsiProps->runtime;
       try {
-        // Null when none of the view's props was set or encoded: the copy keeps the encoded props of
-        // `sourceProps`.
-        auto encoded =
-          codec.encodeObject(rt, jsiProps->value.asObject(rt), sourceProps.encoded, /* skipInline */ true);
-        if (encoded) {
-          newProps->encoded = std::move(encoded);
+        // Kotlin builds the view's new props object here, on the committing thread, in one JNI call.
+        // 0 when none of the view's props was set: the copy keeps the props of `sourceProps`.
+        const int64_t base = sourceProps.staged ? sourceProps.staged->handle() : 0;
+        if (const int64_t handle = codec.stage(rt, jsiProps->value.asObject(rt), base); handle != 0) {
+          newProps->staged = StagedViewProps::adopt(handle);
         }
       } catch (const std::exception& error) {
-        logLine(std::string("Props of '") + flavor().name + "' were not encoded: " + error.what());
+        logLine(std::string("Props of '") + flavor().name + "' were not staged: " + error.what());
       }
     }
     // PROTOTYPE: props that come as `folly::dynamic`, with no runtime (Reanimated, `setNativeProps`,
-    // animations), aren't encoded yet and keep the encoded props of `sourceProps`. iOS converts them
-    // back to JSI values in a runtime it can use on the current thread.
+    // animations), aren't staged yet and keep the props of `sourceProps`. iOS converts them back to
+    // JSI values in a runtime it can use on the current thread.
 
 #ifdef RN_SERIALIZABLE_STATE
-    // What Java gets as the view's `ReactStylesDiffMap`: the base view props, the view's inline props
-    // (strings, numbers and booleans) as they are, and in place of its other props the handle of their
-    // encoded form. Those are never turned into `folly::dynamic` and then into a `ReadableNativeMap`.
+    // What Java gets as the view's `ReactStylesDiffMap`: the base view props, and in place of the
+    // view's own props the handle of their staged object. The view's props are never turned into
+    // `folly::dynamic` and then into a `ReadableNativeMap`.
     newProps->initializeDynamicProps(sourceProps, rawProps, [&codec](const std::string& key) {
-      return codec.isEncoded(key);
+      return codec.isOwn(key);
     });
     // In every commit, not only the one that changed them: unless RN accumulates raw props, Java gets
     // the raw props of the last `cloneProps` alone, so a handle written only by a commit that never
     // mounts would never reach Java. A commit that leaves them alone shares them with `sourceProps`
-    // and sends the handle the view already has, which the view skips without a JNI call.
-    // As a double: `ReadableNativeMap` turns every number into one, `INT64` included. Handles count
-    // up from 1, so they stay exact up to 2^53.
-    if (newProps->encoded) {
-      newProps->rawProps[kEncodedPropsKey] = static_cast<double>(newProps->encoded->handle());
+    // and sends the handle the view already has, which the view skips.
+    // As a double: `ReadableNativeMap` turns every number into one, `INT64` included. Handles stay
+    // below 2^53, so they are exact.
+    if (newProps->staged) {
+      newProps->rawProps[kPropsHandleKey] = static_cast<double>(newProps->staged->handle());
     }
 #endif
     return newProps;

@@ -1,32 +1,46 @@
 #pragma once
 
 #include <cstddef>
+#include <cstdint>
 #include <optional>
 #include <string>
 #include <string_view>
 #include <unordered_map>
-#include <utility>
 #include <vector>
 
+#include <jni.h>
 #include <jsi/jsi.h>
+
+#include <kolibri/Ref.h>
 
 #include <expo-modules-v2/descriptor/ExpectedType.h>
 #include <expo-modules-v2/descriptor/ViewPropSpec.h>
-#include <expo-modules-v2/views/EncodedViewProps.h>
+#include <expo-modules-v2/jni/JViewPropsDecoder.h>
 
 namespace expo::modules::v2::views {
   /**
-   * PROTOTYPE. Encodes the props of one view type: picks the view's own props out of a props object and
-   * encodes each into the bridge's binary format with the type the Kotlin decoder declared for it.
+   * PROTOTYPE. Turns the props of one view type into the immutable props object Kotlin keeps, on the
+   * thread that commits them.
    *
-   * Encoding needs no JNI: it runs on the thread that commits the props, and the JVM only sees the
-   * bytes when the UI thread mounts them. Knows nothing about React Native or JNI, so desktop tests run
-   * the same code against Hermes. Holds no state past construction and is safe on any thread.
+   * [stage] encodes the view's own props from a JavaScript props object into the thread's bridge
+   * buffer, each with the type the Kotlin decoder declared for it, and hands the bytes to the decoder
+   * in one JNI call. The decoder builds the new props object on top of the previous one, keeps it in
+   * `ViewPropsStage` and returns its handle. The UI thread later finds the object by that handle, with
+   * no JNI call and nothing to decode.
+   *
+   * Holds no state past construction but the decoder, and is safe on any thread attached to the JVM.
    */
   class ViewPropsCodec {
   public:
-    /** Encodes the props [props] describes, as `JViewPropsDecoder::encodeSpec` reads them. */
-    explicit ViewPropsCodec(std::vector<descriptor::ViewPropSpec> props);
+    /** The tag of an entry that carries a value; one that resets carries no bytes. */
+    static constexpr uint8_t kEntryValue = 1;
+    static constexpr uint8_t kEntryReset = 0;
+
+    /** At most this many released handles travel with one [stage] call. */
+    static constexpr size_t kMaxReleasedPerStage = 256;
+
+    /** Describes and stages the props of [decoder], a `ViewPropsDecoder`. */
+    ViewPropsCodec(JNIEnv* env, jobject decoder);
 
     ViewPropsCodec(const ViewPropsCodec&) = delete;
     ViewPropsCodec& operator=(const ViewPropsCodec&) = delete;
@@ -35,48 +49,36 @@ namespace expo::modules::v2::views {
 
     [[nodiscard]] const std::string& nameAt(size_t index) const { return props_[index].name; }
 
-    [[nodiscard]] const ExpectedType& typeAt(size_t index) const { return props_[index].type; }
-
     /** The index of the prop named [name], or nullopt when it isn't one of the view's props. */
     [[nodiscard]] std::optional<size_t> indexOf(std::string_view name) const;
 
-    /**
-     * Whether the prop at [index] stays in the raw props as it is (a string, a number or a boolean),
-     * for the view manager to read there. Such props are never encoded.
-     */
-    [[nodiscard]] bool isInline(size_t index) const { return props_[index].isInline; }
-
-    /** Whether [name] is one of the view's props that travels encoded, so out of the raw props. */
-    [[nodiscard]] bool isEncoded(std::string_view name) const {
-      const auto index = indexOf(name);
-      return index.has_value() && !props_[*index].isInline;
-    }
+    /** Whether [name] is one of the view's own props, which never travel in the raw props. */
+    [[nodiscard]] bool isOwn(std::string_view name) const { return indexes_.contains(name); }
 
     /**
-     * Encodes [values], each the value of the prop at its index, on top of [previous] (null before the
-     * first update). `null` and `undefined` reset a prop to its default; a value that doesn't encode
-     * changes nothing. Returns null when nothing changed, so the caller keeps [previous].
+     * Stages the view's own props that [props] sets, on top of the props staged under [baseHandle] (0
+     * for a view that has none yet). `null` and `undefined` reset a prop to its default; a value that
+     * doesn't encode changes nothing. Returns the handle of the new props, or 0 when no prop changed,
+     * so the caller keeps the base.
+     *
+     * The payload the decoder reads from the bridge buffer:
+     *
+     *   base: i64, count: i32, count x { index: u8, tag: u8, [value] },
+     *   released: i32, released x handle: i64
+     *
+     * where `value`, present when `tag` is [kEntryValue], is the prop's value in the binary format its
+     * Kotlin converter reads, and `released` are stage entries whose Fabric props are gone.
      */
-    [[nodiscard]] EncodedViewProps::Shared encode(
-      facebook::jsi::Runtime& rt,
-      const std::vector<std::pair<size_t, facebook::jsi::Value>>& values,
-      const EncodedViewProps::Shared& previous
-    ) const;
-
-    /**
-     * Picks the view's props out of [props] and encodes them like [encode]. With [skipInline], inline
-     * props are left out: React Native carries them in the raw props.
-     */
-    [[nodiscard]] EncodedViewProps::Shared encodeObject(
+    [[nodiscard]] int64_t stage(
       facebook::jsi::Runtime& rt,
       const facebook::jsi::Object& props,
-      const EncodedViewProps::Shared& previous,
-      bool skipInline = false
+      int64_t baseHandle
     ) const;
 
   private:
     std::vector<descriptor::ViewPropSpec> props_;
     // Keys view into the names in `props_`, which never changes after construction.
     std::unordered_map<std::string_view, size_t> indexes_;
+    kolibri::GlobalRef<JViewPropsDecoder> decoder_;
   };
 } // namespace expo::modules::v2::views
