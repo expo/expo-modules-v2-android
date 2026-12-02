@@ -7,6 +7,8 @@
 #include <new>
 #include <unordered_map>
 
+#include <expo-modules-v2/Config.h>
+
 namespace expo::modules::v2::views {
   namespace {
     /**
@@ -26,9 +28,6 @@ namespace expo::modules::v2::views {
 
     std::atomic<int64_t> nextHandle{1};
     std::atomic<int64_t> revisionCounter{0};
-
-    /** A view has at most 64 props: `ViewPropsDecoder.MAX_PROPS`. */
-    constexpr size_t kMaxProps = 64;
 
     template<typename T>
     T readAt(const uint8_t* at) {
@@ -66,7 +65,7 @@ namespace expo::modules::v2::views {
     const Change* changes,
     const size_t changeCount
   ) {
-    std::array<int, kMaxProps> changeOf{};
+    std::array<int, config::kMaxViewProps> changeOf{};
     changeOf.fill(-1);
     for (size_t i = 0; i < changeCount; i++) {
       changeOf[changes[i].index] = static_cast<int>(i);

@@ -177,7 +177,7 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
  * React never set). The revisions are what the view hands native code at the next mount, which then
  * writes only the props whose revision differs - so a commit that never mounted can't lose a change.
  */
-class MountedViewProps<P : Any> internal constructor(
+  class MountedViewProps<P : Any> internal constructor(
   val decoder: ViewPropsDecoder<P>,
   val props: P,
   internal val revisions: LongArray,

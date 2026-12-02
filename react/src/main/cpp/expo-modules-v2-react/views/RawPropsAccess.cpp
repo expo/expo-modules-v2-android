@@ -1,46 +1,45 @@
 #include "RawPropsAccess.h"
 
-namespace jsi = facebook::jsi;
-namespace rn = facebook::react;
-
 namespace {
+  using facebook::react::RawProps;
+
   /**
-   * Binds a pointer to a private member to the tag's `memberPointer` friend. An explicit
-   * instantiation is the one place C++ allows naming a private member ([temp.spec.general]).
+   * Declares the accessor of a private member of type [Member]. The tag is the accessor's argument, so
+   * argument-dependent lookup finds it.
    */
-  template<typename Tag, typename Tag::MemberPointer member>
+  template<typename Member>
+  struct Access {
+    friend Member memberPointer(Access);
+  };
+
+  /**
+   * Defines the accessor of [member] to return it.
+   */
+  template<auto member>
   struct PrivateMember {
-    friend typename Tag::MemberPointer memberPointer(Tag) { return member; }
+    friend decltype(member) memberPointer(Access<decltype(member)>) { return member; }
   };
 
-  struct RawPropsMode {
-    using MemberPointer = rn::RawProps::Mode rn::RawProps::*;
-    friend MemberPointer memberPointer(RawPropsMode);
-  };
+  template struct PrivateMember<&RawProps::mode_>;
+  template struct PrivateMember<&RawProps::runtime_>;
+  template struct PrivateMember<&RawProps::value_>;
 
-  struct RawPropsRuntime {
-    using MemberPointer = jsi::Runtime* rn::RawProps::*;
-    friend MemberPointer memberPointer(RawPropsRuntime);
-  };
-
-  struct RawPropsValue {
-    using MemberPointer = jsi::Value rn::RawProps::*;
-    friend MemberPointer memberPointer(RawPropsValue);
-  };
-
-  template struct PrivateMember<RawPropsMode, &rn::RawProps::mode_>;
-  template struct PrivateMember<RawPropsRuntime, &rn::RawProps::runtime_>;
-  template struct PrivateMember<RawPropsValue, &rn::RawProps::value_>;
+  /** The private field of type [T] of [props]. */
+  template<typename T>
+  const T& field(const RawProps& props) {
+    return props.*memberPointer(Access<T RawProps::*>{});
+  }
 } // namespace
 
 namespace expo::modules::v2::react::views {
-  std::optional<JSIRawProps> jsiRawProps(const rn::RawProps& rawProps) {
-    if (rawProps.*memberPointer(RawPropsMode{}) != rn::RawProps::Mode::JSI) {
+  std::optional<JSIRawProps> jsiRawProps(const RawProps& rawProps) {
+    if (field<RawProps::Mode>(rawProps) != RawProps::Mode::JSI) {
       return std::nullopt;
     }
+
     return JSIRawProps{
-      .runtime = *(rawProps.*memberPointer(RawPropsRuntime{})),
-      .value = rawProps.*memberPointer(RawPropsValue{}),
+      .runtime = *field<facebook::jsi::Runtime*>(rawProps),
+      .value = field<facebook::jsi::Value>(rawProps),
     };
   }
 } // namespace expo::modules::v2::react::views

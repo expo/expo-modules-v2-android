@@ -23,6 +23,17 @@ namespace expo::modules::v2::config {
    */
   inline constexpr size_t kMaxFunctionArgs = 8;
 
+  // --- Views -------------------------------------------------------------------------------------
+
+  /**
+   * The most props a view may declare. Encoding and mounting stage one entry per prop in stack
+   * arrays of this size.
+   *
+   * MUST stay in sync with Kotlin `ViewPropsDecoder.MAX_PROPS` (:api), which rejects a view over the
+   * limit, and is at most 64: Kotlin keeps the changed props in one 64-bit set.
+   */
+  inline constexpr size_t kMaxViewProps = 64;
+
   // --- Strings -----------------------------------------------------------------------------------
 
   /**
@@ -102,6 +113,7 @@ namespace expo::modules::v2::config {
   // --- Sanity checks -----------------------------------------------------------------------------
 
   static_assert(kMaxFunctionArgs > 0);
+  static_assert(kMaxViewProps > 0 && kMaxViewProps <= 64);
   static_assert(kJavaStringStackUnits > 0);
   // The probe reads its units from a string longer than the stack buffer.
   static_assert(kJavaStringAsciiProbeUnits > 0);

@@ -2,8 +2,6 @@
 
 #include <expo-modules-v2/jni/JAsyncContext.h>
 #include <expo-modules-v2/jni/JEventSupport.h>
-#include <expo-modules-v2/jni/JModuleRegistry.h>
-#include <expo-modules-v2/jni/JSharedObjectRegistry.h>
 #include <expo-modules-v2/jsi/AttachedRuntime.h>
 #include <expo-modules-v2/jsi/JavaScriptFunction.h>
 #include <expo-modules-v2/jsi/JavaScriptRuntime.h>

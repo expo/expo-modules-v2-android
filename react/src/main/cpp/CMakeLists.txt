@@ -29,10 +29,6 @@ add_library(jsi ALIAS ReactAndroid::jsi)
 
 find_package(kolibri-android REQUIRED CONFIG)
 
-# PROTOTYPE (views): the Fabric component descriptor compiles against React Native's renderer and
-# fbjni, and has to agree with how React Native built them. `RN_SERIALIZABLE_STATE` changes the
-# layout of `Props` and `State`, and folly's flags change its headers, so these mirror
-# ReactAndroid/cmake-utils (folly-flags.cmake, ReactNative-application.cmake).
 find_package(fbjni REQUIRED CONFIG)
 set(EXPO_MODULES_V2_REACT_NATIVE_FLAGS
         -DRN_SERIALIZABLE_STATE=1
@@ -93,7 +89,6 @@ target_link_options(expo-modules-v2 PRIVATE
 target_link_libraries(expo-modules-v2 PRIVATE
         kolibri-android::kolibri
         expo-jsi
-        # PROTOTYPE (views): the renderer (libreactnative.so) and fbjni, both already in every app.
         ReactAndroid::reactnative
         fbjni::fbjni
         log

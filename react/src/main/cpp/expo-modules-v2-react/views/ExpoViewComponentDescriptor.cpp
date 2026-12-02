@@ -8,13 +8,10 @@
 
 #include "RawPropsAccess.h"
 
-namespace jsi = facebook::jsi;
-namespace rn = facebook::react;
-
 namespace expo::modules::v2::react::views {
   const char ExpoViewComponentName[] = "ExpoModulesV2View";
 
-  ExpoViewComponentDescriptor::ExpoViewComponentDescriptor(const rn::ComponentDescriptorParameters& parameters)
+  ExpoViewComponentDescriptor::ExpoViewComponentDescriptor(const facebook::react::ComponentDescriptorParameters& parameters)
     : ConcreteComponentDescriptor(parameters) {
     // `react_native_assert` is compiled out of release builds, where a missing flavor would crash
     // later on a null pointer.
@@ -23,28 +20,28 @@ namespace expo::modules::v2::react::views {
     }
   }
 
-  rn::ComponentDescriptorProvider ExpoViewComponentDescriptor::provider(std::shared_ptr<const ExpoViewFlavor> flavor) {
+  facebook::react::ComponentDescriptorProvider ExpoViewComponentDescriptor::provider(std::shared_ptr<const ExpoViewFlavor> flavor) {
     const char* name = flavor->name.c_str();
-    return rn::ComponentDescriptorProvider{
-      .handle = reinterpret_cast<rn::ComponentHandle>(name),
+    return facebook::react::ComponentDescriptorProvider{
+      .handle = reinterpret_cast<facebook::react::ComponentHandle>(name),
       .name = name,
       .flavor = std::move(flavor),
-      .constructor = &rn::concreteComponentDescriptorConstructor<ExpoViewComponentDescriptor>,
+      .constructor = &facebook::react::concreteComponentDescriptorConstructor<ExpoViewComponentDescriptor>,
     };
   }
 
-  rn::ComponentHandle ExpoViewComponentDescriptor::getComponentHandle() const {
-    return reinterpret_cast<rn::ComponentHandle>(getComponentName());
+  facebook::react::ComponentHandle ExpoViewComponentDescriptor::getComponentHandle() const {
+    return reinterpret_cast<facebook::react::ComponentHandle>(getComponentName());
   }
 
-  rn::ComponentName ExpoViewComponentDescriptor::getComponentName() const {
+  facebook::react::ComponentName ExpoViewComponentDescriptor::getComponentName() const {
     return flavor().name.c_str();
   }
 
-  rn::Props::Shared ExpoViewComponentDescriptor::cloneProps(
-    const rn::PropsParserContext& context,
-    const rn::Props::Shared& props,
-    rn::RawProps rawProps
+  facebook::react::Props::Shared ExpoViewComponentDescriptor::cloneProps(
+    const facebook::react::PropsParserContext& context,
+    const facebook::react::Props::Shared& props,
+    facebook::react::RawProps rawProps
   ) const {
     if (!props && rawProps.isEmpty()) {
       return ExpoViewShadowNode::defaultSharedProps();
@@ -61,7 +58,7 @@ namespace expo::modules::v2::react::views {
     auto newProps = std::make_shared<ExpoViewProps>(context, sourceProps, rawProps);
 
     if (const auto jsiProps = jsiRawProps(rawProps)) {
-      jsi::Runtime& rt = jsiProps->runtime;
+      facebook::jsi::Runtime& rt = jsiProps->runtime;
       try {
         // Null when none of the view's props was set or encoded: the copy keeps the encoded props of
         // `sourceProps`.

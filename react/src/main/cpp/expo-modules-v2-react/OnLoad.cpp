@@ -26,8 +26,6 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
   expo::modules::v2::jsi::JavaScriptValue::registerNatives(env);
   expo::modules::v2::jsi::JavaScriptObject::registerNatives(env);
   expo::modules::v2::jsi::JavaScriptRuntime::registerNatives(env);
-  // Usable in an Android app without React Native, where a host such as hermes-tests-environment
-  // creates the runtime; ReactRuntime below is the React Native path.
   expo::modules::v2::jsi::AttachedRuntime::registerNatives(env);
   expo::modules::v2::JAsyncContext::registerNatives(env);
   expo::modules::v2::JEventNatives::registerNatives(env);

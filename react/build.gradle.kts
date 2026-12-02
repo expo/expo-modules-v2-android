@@ -96,7 +96,6 @@ android {
     }
   }
 
-  // PROTOTYPE (views): Robolectric runs React Native's Java mounting layer against the real views.
   testOptions {
     unitTests {
       isIncludeAndroidResources = true

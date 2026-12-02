@@ -10,6 +10,7 @@ import com.facebook.react.fabric.mounting.SurfaceMountingManager;
 import com.facebook.react.uimanager.ThemedReactContext;
 import com.facebook.react.uimanager.ViewManager;
 import com.facebook.react.uimanager.ViewManagerRegistry;
+
 import java.util.Collections;
 
 /**
@@ -18,26 +19,28 @@ import java.util.Collections;
  * {@code ReactQueueConfigurationImpl} are Kotlin-{@code internal} to React Native.
  */
 final class MountingHarness {
-  private MountingHarness() {}
+  private MountingHarness() {
+  }
 
   static ReactQueueConfiguration mainThreadQueues() {
     ReactQueueConfigurationSpec spec =
-        ReactQueueConfigurationSpec.Companion.builder()
-            .setJSQueueThreadSpec(MessageQueueThreadSpec.mainThreadSpec())
-            .setNativeModulesQueueThreadSpec(MessageQueueThreadSpec.mainThreadSpec())
-            .build();
+      ReactQueueConfigurationSpec.Companion.builder()
+        .setJSQueueThreadSpec(MessageQueueThreadSpec.mainThreadSpec())
+        .setNativeModulesQueueThreadSpec(MessageQueueThreadSpec.mainThreadSpec())
+        .build();
     return ReactQueueConfigurationImpl.create(
-        spec,
-        e -> {
-          throw new RuntimeException(e);
-        });
+      spec,
+      e -> {
+        throw new RuntimeException(e);
+      });
   }
 
   static SurfaceMountingManager startSurface(
-      ViewManager<?, ?> viewManager, ThemedReactContext context, int surfaceId) {
+    ViewManager<?, ?> viewManager, ThemedReactContext context, int surfaceId) {
     MountingManager mountingManager =
-        new MountingManager(
-            new ViewManagerRegistry(Collections.singletonList(viewManager)), items -> {});
+      new MountingManager(
+        new ViewManagerRegistry(Collections.singletonList(viewManager)), items -> {
+      });
     return mountingManager.startSurface(surfaceId, context, new ReactRootView(context));
   }
 }
