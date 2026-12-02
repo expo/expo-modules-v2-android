@@ -50,13 +50,16 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
   val inlineKinds: IntArray = IntArray(props.size) { inlineKindOf(props[it].type) }
 
   /** The props of a view that React set none of. */
-  fun initial(): MountedViewProps<P> = MountedViewProps(this, defaults(), LongArray(props.size))
+  fun initial(): MountedViewProps<P> = MountedViewProps(this, defaults(), LongArray(props.size), 0L)
 
   /**
    * Mounts one props update on top of [mounted], the props the view has (null for a new view): the
-   * encoded props [handle] stands for (0 when none changed), read through [reader], and the first
-   * [inlineCount] inline props, read from the raw props, at [inlineIndices] with [inlineValues]. A
-   * null inline value resets the prop.
+   * encoded props [handle] stands for (0 when the view has none), read through [reader], and the
+   * first [inlineCount] inline props, read from the raw props, at [inlineIndices] with [inlineValues].
+   * A null inline value resets the prop.
+   *
+   * Every commit sends the handle of the view's encoded props, changed or not. The handle the view
+   * mounted last is skipped without asking native code: its props are the ones the view has.
    *
    * Returns null when there is nothing to do: no prop changed, or the handle no longer resolves and
    * the update has no inline props. A handle stops resolving when a later commit replaced its props;
@@ -70,7 +73,9 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
     inlineCount: Int,
     mounted: MountedViewProps<P>?
   ): PropsDiff<P>? {
-    val buf = if (handle != 0L) reader.readChanges(handle, mounted?.revisions) else null
+    // Not `mounted?.handle`: comparing a `Long` with a `Long?` boxes both.
+    val isNewHandle = handle != 0L && (mounted == null || handle != mounted.handle)
+    val buf = if (isNewHandle) reader.readChanges(handle, mounted?.revisions) else null
     if (buf == null && inlineCount == 0) {
       return null
     }
@@ -105,7 +110,9 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
       changed = changed or (1L shl index)
     }
     val base = mounted?.props ?: defaults()
-    val new = MountedViewProps(this, apply(base, indices, values), revisions)
+    // A handle that no longer resolves was not mounted: the view keeps the one it had.
+    val mountedHandle = if (buf != null) handle else mounted?.handle ?: 0L
+    val new = MountedViewProps(this, apply(base, indices, values), revisions, mountedHandle)
     // The first props of a view are all new to it, set by React or not.
     return PropsDiff(mounted, new, if (mounted == null) allPropsMask() else changed)
   }
@@ -177,10 +184,12 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
  * React never set). The revisions are what the view hands native code at the next mount, which then
  * writes only the props whose revision differs - so a commit that never mounted can't lose a change.
  */
-  class MountedViewProps<P : Any> internal constructor(
+class MountedViewProps<P : Any> internal constructor(
   val decoder: ViewPropsDecoder<P>,
   val props: P,
   internal val revisions: LongArray,
+  /** The handle of the encoded props mounted last, or 0. A later commit that sends it again is skipped. */
+  internal val handle: Long,
 )
 
 /** PROTOTYPE. What a view gets on each update: the props before and after, and what changed. */

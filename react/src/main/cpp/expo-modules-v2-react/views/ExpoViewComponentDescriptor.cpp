@@ -82,11 +82,13 @@ namespace expo::modules::v2::react::views {
     newProps->initializeDynamicProps(sourceProps, rawProps, [&codec](const std::string& key) {
       return codec.isEncoded(key);
     });
-    // Only when they changed: a commit that leaves them alone shares them with `sourceProps`, so the
-    // handle the view mounted last keeps resolving.
+    // In every commit, not only the one that changed them: unless RN accumulates raw props, Java gets
+    // the raw props of the last `cloneProps` alone, so a handle written only by a commit that never
+    // mounts would never reach Java. A commit that leaves them alone shares them with `sourceProps`
+    // and sends the handle the view already has, which the view skips without a JNI call.
     // As a double: `ReadableNativeMap` turns every number into one, `INT64` included. Handles count
     // up from 1, so they stay exact up to 2^53.
-    if (newProps->encoded && newProps->encoded != sourceProps.encoded) {
+    if (newProps->encoded) {
       newProps->rawProps[kEncodedPropsKey] = static_cast<double>(newProps->encoded->handle());
     }
 #endif

@@ -63,6 +63,10 @@ private class FakeEncodedProps(private val decoder: ViewPropsDecoder<*>) : Encod
   private var nextHandle = 1L
   private var nextRevision = 1L
 
+  /** How many times the view asked for the changes of a handle. */
+  var reads = 0
+    private set
+
   /** Returns the handle as a double, as `ReadableNativeMap` delivers it. */
   fun commit(previous: Double?, vararg props: Pair<String, Any?>): Double {
     val base = previous?.let { live.getValue(it.toLong()) }
@@ -88,6 +92,7 @@ private class FakeEncodedProps(private val decoder: ViewPropsDecoder<*>) : Encod
   }
 
   override fun readChanges(handle: Long, mountedRevisions: LongArray?): BinaryBuffer? {
+    reads++
     val encoded = live[handle] ?: return null
     val buf = BinaryBuffer.allocate(4096)
     val changed = encoded.revisions.indices.filter { encoded.revisions[it] != (mountedRevisions?.get(it) ?: 0L) }
@@ -190,6 +195,34 @@ class ExpoViewMountingTest {
 
     assertEquals(1, view().diffs.size)
     assertEquals(0.25f, view().alpha)
+  }
+
+  @Test
+  fun `a commit that leaves the encoded props alone sends the handle the view has and reads nothing`() {
+    val handle = encoded.commit(null, "title" to "Card")
+    create(JavaOnlyMap.of(key, handle))
+    val reads = encoded.reads
+
+    surface.updateProps(tag, JavaOnlyMap.of("opacity", 0.25, key, handle))
+
+    assertEquals(reads, encoded.reads)
+    assertEquals(1, view().diffs.size)
+    assertEquals(0.25f, view().alpha)
+  }
+
+  @Test
+  fun `a commit that leaves the encoded props alone brings the changes of a commit that never mounted`() {
+    val first = encoded.commit(null, "title" to "Card")
+    create(JavaOnlyMap.of(key, first))
+
+    // The commit that changed the title never mounts; the next one changes only the opacity, so it
+    // shares the encoded props, and their handle, with it.
+    val unmounted = encoded.commit(first, "title" to "New card")
+    surface.updateProps(tag, JavaOnlyMap.of("opacity", 0.5, key, unmounted))
+
+    assertEquals(listOf("title"), view().diffs.last().changedNames)
+    assertEquals(CardProps(title = "New card"), view().props)
+    assertEquals(0.5f, view().alpha)
   }
 
   @Test
