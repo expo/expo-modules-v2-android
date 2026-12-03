@@ -38,8 +38,8 @@ namespace expo::modules::v2::react::views {
     }
 
     /**
-     * The view's own props, staged in Kotlin by the commit that last changed them. Null until a prop
-     * of the view is set: the view then has the decoder's defaults.
+     * The view's own props, queued for Kotlin to build by the commit that last changed them. Null
+     * until a prop of the view is set: the view then has the decoder's defaults.
      */
     StagedViewProps::Shared staged;
   };

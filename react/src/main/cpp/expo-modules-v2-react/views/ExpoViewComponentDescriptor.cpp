@@ -60,9 +60,9 @@ namespace expo::modules::v2::react::views {
       : *ExpoViewShadowNode::defaultSharedProps();
     const ViewPropsCodec& codec = *flavor().codec;
 
-    // Kotlin builds the view's new props object here, on the committing thread, in one JNI call.
-    // The handle is 0 when none of the view's props was set: the new props keep those of
-    // `sourceProps`.
+    // The view's own props are encoded and queued here, on the committing thread, with no call into
+    // Java: a worker thread has Kotlin build the new props object. The handle is known at once. It is
+    // 0 when none of the view's props was set: the new props keep those of `sourceProps`.
     ViewPropsCodec::StageResult staged;
     if (const auto jsiProps = jsiRawProps(rawProps)) {
       facebook::jsi::Runtime& rt = jsiProps->runtime;

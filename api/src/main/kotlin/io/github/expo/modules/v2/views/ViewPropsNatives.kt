@@ -25,15 +25,27 @@ object ViewPropsNatives {
   /**
    * Test-only. Stages the props object [props] holds on top of the props of [baseHandle], as
    * `cloneProps` does, and returns the new handle, or 0 when no prop of the view changed.
+   *
+   * With [wait] it returns once the worker thread has decoded the props, and released what
+   * [releaseForTesting] queued. Without, the props are only queued, as they are after `cloneProps`.
    */
-  fun stageForTesting(codecPointer: Long, props: JavaScriptValue, baseHandle: Long): Long =
-    nativeStageForTesting(codecPointer, nativePointerOf(props), baseHandle)
+  fun stageForTesting(codecPointer: Long, props: JavaScriptValue, baseHandle: Long, wait: Boolean = true): Long =
+    nativeStageForTesting(codecPointer, nativePointerOf(props), baseHandle, wait)
 
   /**
-   * Test-only. Queues [handle] for release, as freeing the Fabric props that own it does. The next
-   * [stageForTesting] releases it.
+   * Test-only. Queues [handle] for release, as freeing the Fabric props that own it does. The worker
+   * releases it with the next props it decodes, or on [flushForTesting].
    */
   fun releaseForTesting(handle: Long) = nativeReleaseForTesting(handle)
+
+  /**
+   * Test-only. Blocks until the worker thread has decoded and released everything queued so far.
+   * Never returns while the worker is paused.
+   */
+  fun flushForTesting() = nativeFlushForTesting()
+
+  /** Test-only. Stops the worker thread from decoding what is queued from now on, or lets it go on. */
+  fun setWorkerPausedForTesting(paused: Boolean) = nativeSetPausedForTesting(paused)
 
   @JvmStatic
   private external fun nativeCreateCodec(decoder: Any): Long
@@ -42,8 +54,14 @@ object ViewPropsNatives {
   private external fun nativeDestroyCodec(pointer: Long)
 
   @JvmStatic
-  private external fun nativeStageForTesting(codecPointer: Long, valuePointer: Long, baseHandle: Long): Long
+  private external fun nativeStageForTesting(codecPointer: Long, valuePointer: Long, baseHandle: Long, wait: Boolean): Long
 
   @JvmStatic
   private external fun nativeReleaseForTesting(handle: Long)
+
+  @JvmStatic
+  private external fun nativeFlushForTesting()
+
+  @JvmStatic
+  private external fun nativeSetPausedForTesting(paused: Boolean)
 }

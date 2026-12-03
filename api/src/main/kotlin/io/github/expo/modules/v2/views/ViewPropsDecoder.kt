@@ -5,7 +5,6 @@ import io.github.expo.kolibri.binary.BinaryBuffer
 import io.github.expo.modules.v2.binary.getDoubleList
 import io.github.expo.modules.v2.binary.getStringList
 import io.github.expo.modules.v2.binary.newSharedView
-import io.github.expo.modules.v2.binary.rewind
 import io.github.expo.modules.v2.types.AnyType
 import io.github.expo.modules.v2.types.TypeCodesWriter
 import java.nio.BufferOverflowException
@@ -18,9 +17,10 @@ class ViewPropSpec(val name: String, val type: AnyType)
  *
  * What a `@ViewProps` class would generate; written by hand while the prototype settles the transport.
  * The native codec (`expo-modules-v2/views/ViewPropsCodec.h`) encodes the props each commit sets, with
- * the types from [props], and calls [stageEncoded] on the committing thread. That builds the new
- * props object on top of the previous one ([decode]) and keeps it in [ViewPropsStage]. The UI thread
- * then only looks the object up and compares it with the one it has ([mount], [changedMask]).
+ * the types from [props], and queues the bytes: the committing thread never calls into Kotlin. A
+ * worker thread ([ViewPropsQueue]) builds the new props object on top of the previous one ([decode])
+ * and keeps it in [ViewPropsStage]. The UI thread then only looks the object up and compares it with
+ * the one it has ([mount], [changedMask]).
  *
  * One decoder serves every view of its type, on any thread, so implementations must be stateless.
  */
@@ -85,13 +85,17 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
    * Returns null when there is nothing to do: the view has these props, none of them differs, or the
    * handle was released. A handle is released when a later commit replaced its props; that commit's
    * mount item carries the newer handle.
+   *
+   * The worker thread has the props ready almost always. When it has not decoded them yet, as can
+   * happen for a view that is created right after its props were queued, this waits for it: see
+   * [ViewPropsStage.await].
    */
   fun mount(handle: Long, mounted: MountedViewProps<P>?): PropsDiff<P>? {
     if (handle == 0L || (mounted != null && handle == mounted.handle)) {
       return null
     }
     @Suppress("UNCHECKED_CAST")
-    val props = ViewPropsStage.get(handle) as P? ?: return null
+    val props = ViewPropsStage.await(handle) as P? ?: return null
     // The first props of a view are all new to it, set by React or not.
     val changed = if (mounted == null) allPropsMask() else changedMask(mounted.props, props)
     if (changed == 0L) {
@@ -104,23 +108,24 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
     if (props.size == MAX_PROPS) -1L else (1L shl props.size) - 1
 
   /**
-   * Builds the props object the committing thread's bridge buffer describes, [length] bytes in the
-   * layout `ViewPropsCodec::stage` writes, and stages it. Returns its handle.
+   * Builds the props object on top of the props staged under [baseHandle] (0 for the defaults) from
+   * the [count] entries at [buf], in the layout `ViewPropsCodec::stage` writes, and stages it under
+   * [handle], which native code made when it queued the entries. Runs on the worker thread.
    */
-  @Suppress("unused")
-  @CalledFromNative(by = "expo-modules-v2/views/ViewPropsCodec.h")
-  private fun stageEncoded(length: Int): Long {
-    val buf = sharedView().rewind(length)
-    val baseHandle = buf.getLong()
-    val count = buf.getInt()
-    // The Fabric props that carry the base own it until the commit ends, so it can't be released yet.
+  internal fun stageQueued(handle: Long, baseHandle: Long, count: Int, buf: BinaryBuffer) {
+    // The Fabric props that carry the base own it while the entries are queued, and its release is
+    // queued after them, so the base is decoded and not released yet.
     @Suppress("UNCHECKED_CAST")
     val base = if (baseHandle == 0L) defaults() else ViewPropsStage.get(baseHandle) as P? ?: defaults()
-    val handle = ViewPropsStage.put(decode(base, buf, count))
-    repeat(buf.getInt()) {
-      ViewPropsStage.release(buf.getLong())
+    val props = try {
+      decode(base, buf, count)
+    } catch (error: Throwable) {
+      // The handle is out already, and the UI thread can wait for it: it gets the props of the base,
+      // as a commit whose props were not staged keeps them.
+      System.err.println("[ExpoModulesCore] View props were not decoded: $error")
+      base
     }
-    return handle
+    ViewPropsStage.put(handle, props)
   }
 
   /**
@@ -153,30 +158,6 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
     /** Entry tags of the payload, as `ViewPropsCodec::kEntryValue`/`kEntryReset` write them. */
     const val ENTRY_VALUE = 1
     const val ENTRY_RESET = 0
-
-    /**
-     * One view of each thread's bridge buffer, made once. The bridge buffer of a thread never moves,
-     * so a view made from it stays valid; [stageEncoded] only rewinds it.
-     */
-    private val sharedViews = ThreadLocal.withInitial { BinaryBuffer.newSharedView() }
-
-    private class ThreadView(val thread: Thread, val buf: BinaryBuffer)
-
-    /**
-     * The view of the thread that staged last. Props are staged on the JS thread almost always, and
-     * this check is cheaper than a `ThreadLocal` lookup, which reads a weak reference through JNI.
-     */
-    @Volatile
-    private var lastView: ThreadView? = null
-
-    private fun sharedView(): BinaryBuffer {
-      val thread = Thread.currentThread()
-      val last = lastView
-      if (last != null && last.thread === thread) {
-        return last.buf
-      }
-      return ThreadView(thread, sharedViews.get()!!).also { lastView = it }.buf
-    }
   }
 }
 

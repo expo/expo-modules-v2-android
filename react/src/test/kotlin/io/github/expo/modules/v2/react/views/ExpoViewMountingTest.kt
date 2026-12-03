@@ -23,6 +23,7 @@ import org.mockito.kotlin.whenever
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
+import kotlin.concurrent.thread
 import kotlin.test.assertEquals
 import kotlin.test.assertTrue
 
@@ -54,12 +55,25 @@ private object CardPropsDecoder : ViewPropsDecoder<CardProps>(
 }
 
 /**
- * Plays the part of `cloneProps`, which can't run on the JVM: each [commit] stages new props on top of
- * the previous ones, as the native codec has Kotlin do, and returns their handle as a double, as
- * `ReadableNativeMap` delivers it.
+ * Plays the part of `cloneProps` and of the props queue, which can't run on the JVM: each [commit]
+ * makes a handle, as the native queue does, and stages new props under it on top of the previous
+ * ones, as the worker thread has Kotlin do. It returns the handle as a double, as `ReadableNativeMap`
+ * delivers it.
  */
 private object Commits {
+  private var lastHandle = 0L
+
   fun commit(previous: Double?, vararg props: Pair<String, Any?>): Double {
+    val handle = queue()
+    decode(handle, previous, *props)
+    return handle
+  }
+
+  /** The committing thread's part: the handle exists, and the props are not decoded yet. */
+  fun queue(): Double = (++lastHandle).toDouble()
+
+  /** The worker thread's part. */
+  fun decode(handle: Double, previous: Double?, vararg props: Pair<String, Any?>) {
     var result = previous?.let { ViewPropsStage.get(it.toLong()) as CardProps } ?: CardProps()
     for ((name, value) in props) {
       result = when (name) {
@@ -67,7 +81,7 @@ private object Commits {
         else -> result.copy(radius = value as Double? ?: CardProps().radius)
       }
     }
-    return ViewPropsStage.put(result).toDouble()
+    ViewPropsStage.put(handle.toLong(), result)
   }
 
   /** Fabric freed the props that owned [handle]. */
@@ -144,6 +158,22 @@ class ExpoViewMountingTest {
     assertEquals(listOf("title", "radius"), diff.changedNames)
     assertEquals("Card", diff.oldProps?.title)
     assertEquals(CardProps(title = "New card", radius = 8.0), view().props)
+    assertEquals(0.5f, view().alpha)
+  }
+
+  @Test
+  fun `a view created before the worker decoded its props waits for them`() {
+    // Preallocation creates the view right after `cloneProps` queued its props.
+    val handle = encoded.queue()
+    val worker = thread {
+      Thread.sleep(100)
+      encoded.decode(handle, null, "title" to "Card")
+    }
+
+    create(JavaOnlyMap.of("opacity", 0.5, key, handle))
+    worker.join()
+
+    assertEquals(CardProps(title = "Card"), view().diffs.single().newProps)
     assertEquals(0.5f, view().alpha)
   }
 

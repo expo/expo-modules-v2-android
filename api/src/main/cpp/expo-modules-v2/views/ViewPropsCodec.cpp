@@ -3,16 +3,15 @@
 #include <exception>
 
 #include <kolibri/binary/BinaryBuffer.h>
-#include <kolibri/env.h>
 
 #include <expo-modules-v2/converter/encoders/BufferEncode.h>
 #include <expo-modules-v2/utils/Log.h>
-#include <expo-modules-v2/views/StagedViewProps.h>
+#include <expo-modules-v2/views/ViewPropsQueue.h>
 
 namespace expo::modules::v2::views {
   ViewPropsCodec::ViewPropsCodec(JNIEnv* env, jobject decoder)
     : props_(kolibri::UnownedRef<JViewPropsDecoder>(decoder)->encodeSpec(env)),
-      decoder_(kolibri::GlobalRef<JViewPropsDecoder>::make(env, decoder)) {
+      decoderId_(ViewPropsQueue::shared().registerDecoder(env, decoder)) {
     indexes_.reserve(props_.size());
     for (size_t i = 0; i < props_.size(); i++) {
       indexes_.emplace(props_[i].name, i);
@@ -35,7 +34,7 @@ namespace expo::modules::v2::views {
     const facebook::jsi::Array names = props.getPropertyNames(rt);
     const size_t nameCount = names.size(rt);
 
-    // The committing thread's bridge buffer holds the payload until the decoder has read it.
+    // The committing thread's bridge buffer holds the payload until the queue has copied it.
     const kolibri::binary::BinaryBuffer::Claim claim;
     if (!claim) {
       logLine("View props were not applied: the bridge buffer is in use");
@@ -43,9 +42,6 @@ namespace expo::modules::v2::views {
     }
     kolibri::binary::BinaryBuffer& out = claim.buffer();
     out.clear();
-    out.write<int64_t>(baseHandle);
-    const size_t countAt = out.size();
-    out.write<int32_t>(0);
 
     int32_t count = 0;
     bool onlyOwnProps = true;
@@ -79,15 +75,9 @@ namespace expo::modules::v2::views {
     if (count == 0) {
       return {.handle = 0, .onlyOwnProps = onlyOwnProps, .ownProps = ownProps};
     }
-    out.writeAt<int32_t>(countAt, count);
-
-    const size_t releasedAt = out.size();
-    out.write<int32_t>(0);
-    const size_t released = StagedViewProps::drainReleased(out, kMaxReleasedPerStage);
-    out.writeAt<int32_t>(releasedAt, static_cast<int32_t>(released));
-
+    // No call into Java here: the worker thread has Kotlin decode the copy.
     return {
-      .handle = decoder_->stageEncoded(kolibri::getEnv(), static_cast<jint>(out.size())),
+      .handle = ViewPropsQueue::shared().push(decoderId_, baseHandle, count, out.data(), out.size()),
       .onlyOwnProps = onlyOwnProps,
       .ownProps = ownProps,
     };

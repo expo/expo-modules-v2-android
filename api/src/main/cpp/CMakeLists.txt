@@ -79,10 +79,12 @@ target_include_directories(expo-modules-v2 PRIVATE ${CMAKE_CURRENT_SOURCE_DIR})
 # regressions can't slip in.
 target_compile_options(expo-modules-v2 PRIVATE -Wall -Wextra -Wpedantic -Werror)
 
-# jsi is not listed directly: expo-jsi already links it PUBLIC.
+# jsi is not listed directly: expo-jsi already links it PUBLIC. Threads: the view props worker.
+find_package(Threads REQUIRED)
 target_link_libraries(expo-modules-v2 PRIVATE
         kolibri
         expo-jsi
+        Threads::Threads
 )
 
 # Resolve @rpath/libhermes-test-env.dylib at runtime against the directory the engine artifact is
