@@ -29,7 +29,7 @@ namespace expo::modules::v2::views {
           if (!value->value().isObject()) {
             return 0;
           }
-          return codec->stage(rt, value->value().getObject(rt), baseHandle);
+          return codec->stage(rt, value->value().getObject(rt), baseHandle).handle;
         }
       )
       // Test-only: Fabric freed the props that owned [handle].

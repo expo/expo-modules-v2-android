@@ -39,6 +39,21 @@ namespace expo::modules::v2::views {
     /** At most this many released handles travel with one [stage] call. */
     static constexpr size_t kMaxReleasedPerStage = 256;
 
+    /** What [stage] did with one props object. */
+    struct StageResult {
+      /** The handle of the new props, or 0 when no prop of the view changed. */
+      int64_t handle = 0;
+
+      /**
+       * Whether every key of the props object is one of the view's own props, so the commit sets no
+       * base view prop (an empty object counts). False when staging failed.
+       */
+      bool onlyOwnProps = false;
+
+      /** The own props that the props object has a key for, one bit for each prop index. */
+      uint64_t ownProps = 0;
+    };
+
     /** Describes and stages the props of [decoder], a `ViewPropsDecoder`. */
     ViewPropsCodec(JNIEnv* env, jobject decoder);
 
@@ -58,8 +73,8 @@ namespace expo::modules::v2::views {
     /**
      * Stages the view's own props that [props] sets, on top of the props staged under [baseHandle] (0
      * for a view that has none yet). `null` and `undefined` reset a prop to its default; a value that
-     * doesn't encode changes nothing. Returns the handle of the new props, or 0 when no prop changed,
-     * so the caller keeps the base.
+     * doesn't encode changes nothing. Returns the handle of the new props, 0 when no prop changed so
+     * the caller keeps the base, and whether the object holds only the view's own props.
      *
      * The payload the decoder reads from the bridge buffer:
      *
@@ -69,7 +84,7 @@ namespace expo::modules::v2::views {
      * where `value`, present when `tag` is [kEntryValue], is the prop's value in the binary format its
      * Kotlin converter reads, and `released` are stage entries whose Fabric props are gone.
      */
-    [[nodiscard]] int64_t stage(
+    [[nodiscard]] StageResult stage(
       facebook::jsi::Runtime& rt,
       const facebook::jsi::Object& props,
       int64_t baseHandle

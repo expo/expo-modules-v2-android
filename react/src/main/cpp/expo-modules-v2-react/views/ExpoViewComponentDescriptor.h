@@ -26,6 +26,9 @@ namespace expo::modules::v2::react::views {
   public:
     ExpoViewProps() = default;
 
+    /** For a commit that sets none of the base view props: they, and the staged props, stay the same. */
+    ExpoViewProps(const ExpoViewProps& other) = default;
+
     ExpoViewProps(
       const facebook::react::PropsParserContext& context,
       const ExpoViewProps& sourceProps,
@@ -64,5 +67,11 @@ namespace expo::modules::v2::react::views {
 
   private:
     const ExpoViewFlavor& flavor() const;
+
+    /**
+     * The view's own props whose names the base view props also have, one bit for each prop index.
+     * A commit that sets one of them must parse the base view props too.
+     */
+    uint64_t ownPropsThatAreBaseProps_ = 0;
   };
 } // namespace expo::modules::v2::react::views

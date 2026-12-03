@@ -1,9 +1,12 @@
 #pragma once
 
 #include <optional>
+#include <string_view>
+#include <vector>
 
 #include <jsi/jsi.h>
 #include <react/renderer/core/RawProps.h>
+#include <react/renderer/core/RawPropsParser.h>
 
 namespace expo::modules::v2::react::views {
   /**
@@ -20,4 +23,9 @@ namespace expo::modules::v2::react::views {
    * `folly::dynamic` (Reanimated, `setNativeProps`, animations).
    */
   std::optional<JSIRawProps> jsiRawProps(const facebook::react::RawProps& rawProps);
+
+  /**
+   * The prop names that a prepared [parser] reads: those of the props type it was prepared for.
+   */
+  const std::vector<std::string_view>& rawPropsParserKeys(const facebook::react::RawPropsParser& parser);
 } // namespace expo::modules::v2::react::views

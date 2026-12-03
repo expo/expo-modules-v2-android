@@ -2,6 +2,7 @@
 
 namespace {
   using facebook::react::RawProps;
+  using facebook::react::RawPropsParser;
 
   /**
    * Declares the accessor of a private member of type [Member]. The tag is the accessor's argument, so
@@ -23,15 +24,20 @@ namespace {
   template struct PrivateMember<&RawProps::mode_>;
   template struct PrivateMember<&RawProps::runtime_>;
   template struct PrivateMember<&RawProps::value_>;
+  template struct PrivateMember<&RawPropsParser::keys_>;
 
-  /** The private field of type [T] of [props]. */
-  template<typename T>
-  const T& field(const RawProps& props) {
-    return props.*memberPointer(Access<T RawProps::*>{});
+  /** The private field of type [T] of [object], an instance of [Owner]. */
+  template<typename T, typename Owner>
+  const T& field(const Owner& object) {
+    return object.*memberPointer(Access<T Owner::*>{});
   }
 } // namespace
 
 namespace expo::modules::v2::react::views {
+  const std::vector<std::string_view>& rawPropsParserKeys(const RawPropsParser& parser) {
+    return field<std::vector<std::string_view>>(parser);
+  }
+
   std::optional<JSIRawProps> jsiRawProps(const RawProps& rawProps) {
     if (field<RawProps::Mode>(rawProps) != RawProps::Mode::JSI) {
       return std::nullopt;
