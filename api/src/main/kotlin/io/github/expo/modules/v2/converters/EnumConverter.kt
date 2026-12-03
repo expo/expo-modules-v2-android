@@ -7,6 +7,7 @@ import io.github.expo.modules.v2.types.CppType
 import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
+import io.github.expo.modules.v2.binary.readString
 
 class EnumConverter(
   private val enumClass: Class<out Enum<*>>,
@@ -75,7 +76,7 @@ class EnumConverter(
         if (isIntBacked) {
           getInt()
         } else {
-          getString()
+          readString()
         }
       )
     }

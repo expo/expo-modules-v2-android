@@ -5,6 +5,7 @@ import io.github.expo.modules.v2.types.TypeCodesWriter
 import io.github.expo.modules.v2.types.TypeDescriptor
 import io.github.expo.modules.v2.types.anyConverter
 import io.github.expo.kolibri.binary.BinaryBuffer
+import io.github.expo.modules.v2.binary.readString
 
 class MapConverter(
   typeDescriptor: TypeDescriptor.Parametrized,
@@ -59,7 +60,7 @@ class MapConverter(
       // one lets the known entry count fit without allocating an oversized table or resizing.
       val map = HashMap<String, Any?>(count, 1.0f)
       repeat(count) {
-        map[buf.getString()] = valueConverter.readFromBuffer(buf)
+        map[buf.readString()] = valueConverter.readFromBuffer(buf)
       }
       map
     }

@@ -3,6 +3,7 @@ package io.github.expo.modules.v2.converters
 import io.github.expo.modules.v2.types.CppType
 import io.github.expo.kolibri.binary.BinaryBuffer
 import java.io.File
+import io.github.expo.modules.v2.binary.readString
 
 class FileConverter(
   isNullable: Boolean
@@ -21,5 +22,5 @@ class FileConverter(
     buf.writePresent(value) { putString(it.absolutePath) }
 
   override fun readFromBuffer(buf: BinaryBuffer): File? =
-    buf.readPresent { File(getString()) }
+    buf.readPresent { File(readString()) }
 }

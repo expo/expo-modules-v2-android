@@ -50,7 +50,7 @@ object BinaryValueCodec {
       BinaryTag.LONG -> buf.getLong()
       BinaryTag.FLOAT -> buf.getFloat()
       BinaryTag.DOUBLE -> buf.getDouble()
-      BinaryTag.STRING -> buf.getString()
+      BinaryTag.STRING -> buf.readString()
       BinaryTag.LIST -> readDynamicList(buf)
       BinaryTag.MAP -> readDynamicMap(buf)
       BinaryTag.BYTE_ARRAY -> buf.getByteArray()
@@ -81,10 +81,10 @@ object BinaryValueCodec {
     val list = ArrayList<Any?>(count)
     when (elementTag) {
       BinaryTag.TAGGED -> repeat(count) { list.add(readDynamic(buf)) }
-      BinaryTag.DOUBLE -> buf.getDoubles(count).forEach { list.add(it) }
-      BinaryTag.INT -> buf.getInts(count).forEach { list.add(it) }
-      BinaryTag.LONG -> buf.getLongs(count).forEach { list.add(it) }
-      BinaryTag.FLOAT -> buf.getFloats(count).forEach { list.add(it) }
+      BinaryTag.DOUBLE -> buf.readDoubles(count).forEach { list.add(it) }
+      BinaryTag.INT -> buf.readInts(count).forEach { list.add(it) }
+      BinaryTag.LONG -> buf.readLongs(count).forEach { list.add(it) }
+      BinaryTag.FLOAT -> buf.readFloats(count).forEach { list.add(it) }
       BinaryTag.BOOLEAN -> repeat(count) { list.add(buf.getBoolean()) }
       else -> throw IllegalStateException("Unknown list element tag: $elementTag")
     }
@@ -136,7 +136,7 @@ object BinaryValueCodec {
     val count = buf.getMapSize()
     val map = HashMap<String, Any?>(count * 4 / 3 + 1)
     repeat(count) {
-      map[buf.getString()] = readDynamic(buf)
+      map[buf.readString()] = readDynamic(buf)
     }
     return map
   }

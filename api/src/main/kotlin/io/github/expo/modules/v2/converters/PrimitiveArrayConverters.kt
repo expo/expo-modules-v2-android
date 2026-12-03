@@ -2,6 +2,10 @@ package io.github.expo.modules.v2.converters
 
 import io.github.expo.modules.v2.types.CppType
 import io.github.expo.kolibri.binary.BinaryBuffer
+import io.github.expo.modules.v2.binary.readInts
+import io.github.expo.modules.v2.binary.readLongs
+import io.github.expo.modules.v2.binary.readFloats
+import io.github.expo.modules.v2.binary.readDoubles
 
 class IntArrayConverter(isNullable: Boolean) : TypeConverter<IntArray>(isNullable) {
   override val kind: CppType get() = CppType.INT_ARRAY
@@ -17,7 +21,7 @@ class IntArrayConverter(isNullable: Boolean) : TypeConverter<IntArray>(isNullabl
     buf.writePresent(value) { putIntArray(it) }
 
   override fun readFromBuffer(buf: BinaryBuffer): IntArray? =
-    buf.readPresent { getIntArray() }
+    buf.readPresent { readInts(getInt()) }
 }
 
 class LongArrayConverter(isNullable: Boolean) : TypeConverter<LongArray>(isNullable) {
@@ -34,7 +38,7 @@ class LongArrayConverter(isNullable: Boolean) : TypeConverter<LongArray>(isNulla
     buf.writePresent(value) { putLongArray(it) }
 
   override fun readFromBuffer(buf: BinaryBuffer): LongArray? =
-    buf.readPresent { getLongArray() }
+    buf.readPresent { readLongs(getInt()) }
 }
 
 class FloatArrayConverter(isNullable: Boolean) : TypeConverter<FloatArray>(isNullable) {
@@ -51,7 +55,7 @@ class FloatArrayConverter(isNullable: Boolean) : TypeConverter<FloatArray>(isNul
     buf.writePresent(value) { putFloatArray(it) }
 
   override fun readFromBuffer(buf: BinaryBuffer): FloatArray? =
-    buf.readPresent { getFloatArray() }
+    buf.readPresent { readFloats(getInt()) }
 }
 
 class DoubleArrayConverter(isNullable: Boolean) : TypeConverter<DoubleArray>(isNullable) {
@@ -68,7 +72,7 @@ class DoubleArrayConverter(isNullable: Boolean) : TypeConverter<DoubleArray>(isN
     buf.writePresent(value) { putDoubleArray(it) }
 
   override fun readFromBuffer(buf: BinaryBuffer): DoubleArray? =
-    buf.readPresent { getDoubleArray() }
+    buf.readPresent { readDoubles(getInt()) }
 }
 
 class BooleanArrayConverter(isNullable: Boolean) : TypeConverter<BooleanArray>(isNullable) {

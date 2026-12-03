@@ -4,6 +4,7 @@ import io.github.expo.kolibri.binary.BinaryBuffer
 import io.github.expo.modules.v2.types.CppType
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
+import io.github.expo.modules.v2.binary.readString
 
 /**
  * `kotlin.uuid.Uuid`, which crosses as its string form: lowercase hex-and-dash on the way out, and
@@ -28,5 +29,5 @@ class KotlinUuidConverter(
     buf.writePresent(value) { putString(it.toString()) }
 
   override fun readFromBuffer(buf: BinaryBuffer): Uuid? =
-    buf.readPresent { Uuid.parse(getString()) }
+    buf.readPresent { Uuid.parse(readString()) }
 }

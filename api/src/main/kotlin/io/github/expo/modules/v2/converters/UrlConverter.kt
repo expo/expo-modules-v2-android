@@ -3,6 +3,7 @@ package io.github.expo.modules.v2.converters
 import io.github.expo.modules.v2.types.CppType
 import io.github.expo.kolibri.binary.BinaryBuffer
 import java.net.URL
+import io.github.expo.modules.v2.binary.readString
 
 class UrlConverter(
   isNullable: Boolean
@@ -21,5 +22,5 @@ class UrlConverter(
     buf.writePresent(value) { putString(it.toString()) }
 
   override fun readFromBuffer(buf: BinaryBuffer): URL? =
-    buf.readPresent { URL(getString()) }
+    buf.readPresent { URL(readString()) }
 }

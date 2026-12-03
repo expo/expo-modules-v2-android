@@ -5,6 +5,10 @@ import io.github.expo.modules.v2.types.CppType
 import io.github.expo.modules.v2.types.TypeCodesWriter
 import io.github.expo.modules.v2.types.TypeDescriptor
 import io.github.expo.modules.v2.types.anyConverter
+import io.github.expo.modules.v2.binary.readDoubles
+import io.github.expo.modules.v2.binary.readInts
+import io.github.expo.modules.v2.binary.readLongs
+import io.github.expo.modules.v2.binary.readFloats
 
 class ListConverter(
   typeDescriptor: TypeDescriptor.Parametrized,
@@ -103,10 +107,10 @@ class ListConverter(
     if (fastPath) {
       val elementKind = elementConverter.kind
       val converted = when (elementKind) {
-        CppType.DOUBLE -> DoubleArrayList(getDoubles(count))
-        CppType.INT -> IntArrayList(getInts(count))
-        CppType.LONG -> LongArrayList(getLongs(count))
-        CppType.FLOAT -> FloatArrayList(getFloats(count))
+        CppType.DOUBLE -> DoubleArrayList(readDoubles(count))
+        CppType.INT -> IntArrayList(readInts(count))
+        CppType.LONG -> LongArrayList(readLongs(count))
+        CppType.FLOAT -> FloatArrayList(readFloats(count))
         CppType.BOOLEAN -> {
           val result = ArrayList<Any?>(count)
           repeat(count) {

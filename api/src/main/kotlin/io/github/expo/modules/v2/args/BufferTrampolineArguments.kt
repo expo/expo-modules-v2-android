@@ -4,6 +4,11 @@ import io.github.expo.modules.v2.types.TypeDescriptor
 import io.github.expo.modules.v2.types.anyConverter
 import io.github.expo.modules.v2.binary.rewind
 import io.github.expo.kolibri.binary.BinaryBuffer
+import io.github.expo.modules.v2.binary.readString
+import io.github.expo.modules.v2.binary.readInts
+import io.github.expo.modules.v2.binary.readLongs
+import io.github.expo.modules.v2.binary.readFloats
+import io.github.expo.modules.v2.binary.readDoubles
 
 internal class BufferTrampolineArguments(
   private val buf: BinaryBuffer,
@@ -57,11 +62,11 @@ internal class BufferTrampolineArguments(
       null
     }
 
-  override fun nextString(): String = buf.getString()
+  override fun nextString(): String = buf.readString()
 
   override fun nextStringOrNull(): String? =
     if (buf.getBoolean()) {
-      buf.getString()
+      buf.readString()
     } else {
       null
     }
@@ -75,38 +80,38 @@ internal class BufferTrampolineArguments(
       null
     }
 
-  override fun nextIntArray(): IntArray = buf.getIntArray()
+  override fun nextIntArray(): IntArray = buf.readInts(buf.getInt())
 
   override fun nextIntArrayOrNull(): IntArray? =
     if (buf.getBoolean()) {
-      buf.getIntArray()
+      buf.readInts(buf.getInt())
     } else {
       null
     }
 
-  override fun nextLongArray(): LongArray = buf.getLongArray()
+  override fun nextLongArray(): LongArray = buf.readLongs(buf.getInt())
 
   override fun nextLongArrayOrNull(): LongArray? =
     if (buf.getBoolean()) {
-      buf.getLongArray()
+      buf.readLongs(buf.getInt())
     } else {
       null
     }
 
-  override fun nextFloatArray(): FloatArray = buf.getFloatArray()
+  override fun nextFloatArray(): FloatArray = buf.readFloats(buf.getInt())
 
   override fun nextFloatArrayOrNull(): FloatArray? =
     if (buf.getBoolean()) {
-      buf.getFloatArray()
+      buf.readFloats(buf.getInt())
     } else {
       null
     }
 
-  override fun nextDoubleArray(): DoubleArray = buf.getDoubleArray()
+  override fun nextDoubleArray(): DoubleArray = buf.readDoubles(buf.getInt())
 
   override fun nextDoubleArrayOrNull(): DoubleArray? =
     if (buf.getBoolean()) {
-      buf.getDoubleArray()
+      buf.readDoubles(buf.getInt())
     } else {
       null
     }
