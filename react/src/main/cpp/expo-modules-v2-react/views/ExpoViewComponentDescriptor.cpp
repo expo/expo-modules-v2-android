@@ -13,6 +13,28 @@
 namespace expo::modules::v2::react::views {
   const char ExpoViewComponentName[] = "ExpoModulesV2View";
 
+#ifdef RN_SERIALIZABLE_STATE
+  namespace {
+    /** Whether [rawProps] holds the props handle and nothing else, as after a commit that set no base view prop. */
+    bool holdsOnlyTheHandle(const folly::dynamic& rawProps) {
+      if (!rawProps.isObject() || rawProps.size() != 1) {
+        return false;
+      }
+      const folly::dynamic& key = rawProps.items().begin()->first;
+      return key.isString() && key.getString() == kPropsHandleKey;
+    }
+
+    /** Sets the props handle in [rawProps]. When it is all they hold, sets it in place, with no hash. */
+    void writeHandle(folly::dynamic& rawProps, const double handle) {
+      if (holdsOnlyTheHandle(rawProps)) {
+        rawProps.items().begin()->second = handle;
+        return;
+      }
+      rawProps[kPropsHandleKey] = handle;
+    }
+  } // namespace
+#endif
+
   ExpoViewComponentDescriptor::ExpoViewComponentDescriptor(const facebook::react::ComponentDescriptorParameters& parameters)
     : ConcreteComponentDescriptor(parameters) {
     // `react_native_assert` is compiled out of release builds, where a missing flavor would crash
@@ -91,8 +113,10 @@ namespace expo::modules::v2::react::views {
       newProps = std::make_shared<ExpoViewProps>(sourceProps);
 #ifdef RN_SERIALIZABLE_STATE
       // What the classic path leaves in the raw props for this commit: nothing, or with accumulated
-      // raw props, those of `sourceProps` that the copy already has.
-      if (!facebook::react::ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid()) {
+      // raw props, those of `sourceProps` that the copy already has. Raw props that hold only the
+      // handle are kept: the handle is written over below.
+      if (!facebook::react::ReactNativeFeatureFlags::enableAccumulatedUpdatesInRawPropsAndroid() &&
+          !holdsOnlyTheHandle(newProps->rawProps)) {
         newProps->rawProps = folly::dynamic::object();
       }
 #endif
@@ -120,7 +144,7 @@ namespace expo::modules::v2::react::views {
     // As a double: `ReadableNativeMap` turns every number into one, `INT64` included. Handles stay
     // below 2^53, so they are exact.
     if (newProps->staged) {
-      newProps->rawProps[kPropsHandleKey] = static_cast<double>(newProps->staged->handle());
+      writeHandle(newProps->rawProps, static_cast<double>(newProps->staged->handle()));
     }
 #endif
     return newProps;

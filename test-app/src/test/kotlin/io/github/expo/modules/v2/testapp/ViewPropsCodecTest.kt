@@ -115,6 +115,15 @@ class ViewPropsCodecTest {
   }
 
   @Test
+  fun `prop names are found however Hermes stores them`() {
+    // A computed name is built at run time, so Hermes keeps it as UTF-16. Non-ASCII and long names
+    // are read through `utf8`; none of them is an own prop.
+    val longName = "x".repeat(80)
+    val handle = commit("{ ['ti' + 'tle']: 'Card', ['rad'.concat('ius')]: 2, 'żółw': 1, $longName: 1 }")
+    assertEquals(CardProps(title = "Card", radius = 2.0), mount(handle, null)!!.newProps)
+  }
+
+  @Test
   fun `a mount brings the changes of commits that never mounted`() {
     val first = commit("{ title: 'Card' }")
     val mounted = mount(first, null)!!.new

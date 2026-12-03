@@ -2,6 +2,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <memory>
 #include <optional>
 #include <string>
 #include <string_view>
@@ -28,7 +29,8 @@ namespace expo::modules::v2::views {
    * `ViewPropsStage` and returns its handle. The UI thread later finds the object by that handle, with
    * no JNI call and nothing to decode.
    *
-   * Holds no state past construction but the decoder, and is safe on any thread attached to the JVM.
+   * Holds no state past construction but the decoder, and in each runtime's data the prop names as
+   * property names of that runtime. Safe on any thread attached to the JVM.
    */
   class ViewPropsCodec {
   public:
@@ -91,9 +93,25 @@ namespace expo::modules::v2::views {
     ) const;
 
   private:
+    /** The names of [props_] as property names of one runtime. */
+    struct RuntimeNames {
+      std::vector<facebook::jsi::PropNameID> ids;
+    };
+
+    /**
+     * The names of [props_] in [rt], made on the first call for that runtime. They are kept as data of
+     * the runtime, so they are freed with it, while it can still free them.
+     */
+    std::shared_ptr<const RuntimeNames> namesIn(facebook::jsi::Runtime& rt) const;
+
+    /** The index of the prop named [name], read in place, without a `std::string` for short ASCII names. */
+    std::optional<size_t> indexOf(facebook::jsi::Runtime& rt, const facebook::jsi::String& name) const;
+
     std::vector<descriptor::ViewPropSpec> props_;
     // Keys view into the names in `props_`, which never changes after construction.
     std::unordered_map<std::string_view, size_t> indexes_;
     kolibri::GlobalRef<JViewPropsDecoder> decoder_;
+    /** The key of [RuntimeNames] in the runtime data, one for each codec. */
+    facebook::jsi::UUID runtimeDataId_;
   };
 } // namespace expo::modules::v2::views
