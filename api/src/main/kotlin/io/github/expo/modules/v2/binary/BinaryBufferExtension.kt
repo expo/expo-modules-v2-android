@@ -33,6 +33,12 @@ private const val SHORT_STRING_UNITS = 128
  */
 private const val SHORT_PRIMITIVE_ARRAY = 32
 
+/**
+ * Strings with a non-ASCII character are written four units at a time by [writeString] below this
+ * many units. On a Cortex-A55 `putString` catches up at about 110.
+ */
+private const val SHORT_UTF16_WRITE_UNITS = 96
+
 /** Whether a `long` read from the (native order) buffer holds its first byte lowest. */
 private val LITTLE_ENDIAN = ByteOrder.nativeOrder() == ByteOrder.LITTLE_ENDIAN
 
@@ -126,3 +132,121 @@ fun BinaryBuffer.readLongs(count: Int): LongArray =
 /** [count] floats, as [BinaryBuffer.getFloats] reads them; see [readDoubles]. */
 fun BinaryBuffer.readFloats(count: Int): FloatArray =
   if (count < SHORT_PRIMITIVE_ARRAY) FloatArray(count) { getFloat() } else getFloats(count)
+
+/**
+ * Writes a string as [BinaryBuffer.putString] does. A string of [SHORT_STRING_UNITS] units or more
+ * goes through `putString`. A shorter one is written eight ASCII characters at a time with `putLong`,
+ * as `putString` writes ASCII too, and starts over as UTF-16 at its first other character: four
+ * units at a time when shorter than [SHORT_UTF16_WRITE_UNITS], where `putString` would copy it
+ * through a `ThreadLocal` scratch array and a `CharBuffer` view whose bulk put crosses JNI on ART.
+ */
+fun BinaryBuffer.writeString(value: String) {
+  val length = value.length
+  if (length >= SHORT_STRING_UNITS || !LITTLE_ENDIAN) {
+    putString(value)
+    return
+  }
+  val start = position
+  if (!tryWriteShortAscii(value, length)) {
+    position = start
+    if (length < SHORT_UTF16_WRITE_UNITS) {
+      writeShortUtf16(value, length)
+    } else {
+      putString(value)
+    }
+  }
+}
+
+private fun BinaryBuffer.tryWriteShortAscii(value: String, length: Int): Boolean {
+  putInt(length)
+  var i = 0
+  while (i + Long.SIZE_BYTES <= length) {
+    val c0 = value[i].code
+    val c1 = value[i + 1].code
+    val c2 = value[i + 2].code
+    val c3 = value[i + 3].code
+    val c4 = value[i + 4].code
+    val c5 = value[i + 5].code
+    val c6 = value[i + 6].code
+    val c7 = value[i + 7].code
+    if ((c0 or c1 or c2 or c3 or c4 or c5 or c6 or c7) >= 0x80) {
+      return false
+    }
+    putLong(
+      c0.toLong() or
+        (c1.toLong() shl 8) or
+        (c2.toLong() shl 16) or
+        (c3.toLong() shl 24) or
+        (c4.toLong() shl 32) or
+        (c5.toLong() shl 40) or
+        (c6.toLong() shl 48) or
+        (c7.toLong() shl 56),
+    )
+    i += Long.SIZE_BYTES
+  }
+  while (i < length) {
+    val c = value[i].code
+    if (c >= 0x80) {
+      return false
+    }
+    putTag(c)
+    i++
+  }
+  return true
+}
+
+private fun BinaryBuffer.writeShortUtf16(value: String, length: Int) {
+  putInt(-length)
+  var i = 0
+  while (i + 4 <= length) {
+    putLong(
+      value[i].code.toLong() or
+        (value[i + 1].code.toLong() shl 16) or
+        (value[i + 2].code.toLong() shl 32) or
+        (value[i + 3].code.toLong() shl 48),
+    )
+    i += 4
+  }
+  while (i < length) {
+    val unit = value[i].code
+    putTag(unit and 0xFF)
+    putTag(unit ushr 8)
+    i++
+  }
+}
+
+/** Writes [values] as [BinaryBuffer.putDoubles] does; a short run one by one, see [readDoubles]. */
+fun BinaryBuffer.writeDoubles(values: DoubleArray) {
+  if (values.size < SHORT_PRIMITIVE_ARRAY) {
+    for (value in values) putDouble(value)
+  } else {
+    putDoubles(values)
+  }
+}
+
+/** Writes [values] as [BinaryBuffer.putInts] does; see [writeDoubles]. */
+fun BinaryBuffer.writeInts(values: IntArray) {
+  if (values.size < SHORT_PRIMITIVE_ARRAY) {
+    for (value in values) putInt(value)
+  } else {
+    putInts(values)
+  }
+}
+
+/** Writes [values] as [BinaryBuffer.putLongs] does; see [writeDoubles]. */
+fun BinaryBuffer.writeLongs(values: LongArray) {
+  if (values.size < SHORT_PRIMITIVE_ARRAY) {
+    for (value in values) putLong(value)
+  } else {
+    putLongs(values)
+  }
+}
+
+/** Writes [values] as [BinaryBuffer.putFloats] does; see [writeDoubles]. */
+fun BinaryBuffer.writeFloats(values: FloatArray) {
+  if (values.size < SHORT_PRIMITIVE_ARRAY) {
+    for (value in values) putFloat(value)
+  } else {
+    putFloats(values)
+  }
+}

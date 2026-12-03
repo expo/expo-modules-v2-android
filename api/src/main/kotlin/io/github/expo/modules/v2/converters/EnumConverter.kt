@@ -8,6 +8,7 @@ import java.lang.reflect.Field
 import java.lang.reflect.Modifier
 import java.util.concurrent.ConcurrentHashMap
 import io.github.expo.modules.v2.binary.readString
+import io.github.expo.modules.v2.binary.writeString
 
 class EnumConverter(
   private val enumClass: Class<out Enum<*>>,
@@ -66,7 +67,7 @@ class EnumConverter(
       if (isIntBacked) {
         putInt(jsValues[it.ordinal] as Int)
       } else {
-        putString(jsValues[it.ordinal] as String)
+        writeString(jsValues[it.ordinal] as String)
       }
     }
 

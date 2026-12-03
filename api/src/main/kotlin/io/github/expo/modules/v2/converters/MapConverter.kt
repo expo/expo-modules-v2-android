@@ -6,6 +6,7 @@ import io.github.expo.modules.v2.types.TypeDescriptor
 import io.github.expo.modules.v2.types.anyConverter
 import io.github.expo.kolibri.binary.BinaryBuffer
 import io.github.expo.modules.v2.binary.readString
+import io.github.expo.modules.v2.binary.writeString
 
 class MapConverter(
   typeDescriptor: TypeDescriptor.Parametrized,
@@ -48,7 +49,7 @@ class MapConverter(
       buf.putInt(map.size)
       for ((key, item) in map) {
         require(key is String) { "Cannot binary-encode a Map with non-String key" }
-        buf.putString(key)
+        buf.writeString(key)
         valueConverter.writeToBuffer(buf, item)
       }
     }

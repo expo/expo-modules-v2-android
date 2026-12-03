@@ -102,6 +102,51 @@ class BinaryBufferExtensionTest {
     }
   }
 
+  /** The bytes [write] puts into a fresh buffer, sentinel included, so positions are compared too. */
+  private fun bytesOf(write: BinaryBuffer.() -> Unit): List<Byte> {
+    val out = BinaryBuffer.allocate(CAPACITY)
+    out.write()
+    out.putInt(SENTINEL)
+    val end = out.position
+    out.position = 0
+    return List(end) { out.getTag().toByte() }
+  }
+
+  @Test
+  fun `writeString writes what putString writes`() {
+    val samples = (0..300).flatMap { length ->
+      listOf(
+        String(CharArray(length) { (' '.code + (it * 7) % 95).toChar() }),
+        String(CharArray(length) { if (it == length / 2) 'ż' else (0x20 + (it * 131) % 0xD000).toChar() }),
+      )
+    } + listOf(
+      "\uD83D\uDE00", "a\uD83D\uDE00b", "\uD800", "x\uDFFFy", "\u0000", "a\u0000ż", "café", "\u00FF\u0080",
+      "\uFFFF", "ż".repeat(4096), "x".repeat(4096) + "ż",
+    )
+    for (value in samples) {
+      assertEquals(bytesOf { putString(value) }, bytesOf { writeString(value) }, "a ${value.length}-unit string")
+      buffer.limit = CAPACITY
+      buffer.position = 0
+      buffer.writeString(value)
+      buffer.position = 0
+      assertEquals(value, buffer.readString())
+    }
+  }
+
+  @Test
+  fun `short primitive writers write what kolibri's bulk writers write`() {
+    for (count in 0..70) {
+      val doubles = DoubleArray(count) { if (it % 3 == 0) Double.NaN else if (it % 3 == 1) -0.0 else it * 1.5 }
+      val ints = IntArray(count) { Int.MIN_VALUE + it * 7 }
+      val longs = LongArray(count) { Long.MAX_VALUE - it }
+      val floats = FloatArray(count) { if (it % 2 == 0) Float.NaN else -it / 7f }
+      assertEquals(bytesOf { putDoubles(doubles) }, bytesOf { writeDoubles(doubles) }, "$count doubles")
+      assertEquals(bytesOf { putInts(ints) }, bytesOf { writeInts(ints) }, "$count ints")
+      assertEquals(bytesOf { putLongs(longs) }, bytesOf { writeLongs(longs) }, "$count longs")
+      assertEquals(bytesOf { putFloats(floats) }, bytesOf { writeFloats(floats) }, "$count floats")
+    }
+  }
+
   private companion object {
     const val CAPACITY = 64 * 1024
     const val SENTINEL = 0x1234_5678

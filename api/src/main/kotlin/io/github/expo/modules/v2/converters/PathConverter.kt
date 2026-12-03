@@ -5,6 +5,7 @@ import io.github.expo.kolibri.binary.BinaryBuffer
 import java.nio.file.Path
 import java.nio.file.Paths
 import io.github.expo.modules.v2.binary.readString
+import io.github.expo.modules.v2.binary.writeString
 
 class PathConverter(
   isNullable: Boolean
@@ -20,7 +21,7 @@ class PathConverter(
     value?.toString()
 
   override fun writeToBuffer(buf: BinaryBuffer, value: Path?) =
-    buf.writePresent(value) { putString(it.toString()) }
+    buf.writePresent(value) { writeString(it.toString()) }
 
   override fun readFromBuffer(buf: BinaryBuffer): Path? =
     buf.readPresent { Paths.get(readString()) }

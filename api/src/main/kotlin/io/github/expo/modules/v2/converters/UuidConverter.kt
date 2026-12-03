@@ -4,6 +4,7 @@ import io.github.expo.modules.v2.types.CppType
 import io.github.expo.kolibri.binary.BinaryBuffer
 import java.util.UUID
 import io.github.expo.modules.v2.binary.readString
+import io.github.expo.modules.v2.binary.writeString
 
 /**
  * `java.util.UUID`, which crosses as its canonical string form: `8-4-4-4-12` hex digits, in either
@@ -24,7 +25,7 @@ class UuidConverter(
     value?.toString()
 
   override fun writeToBuffer(buf: BinaryBuffer, value: UUID?) =
-    buf.writePresent(value) { putString(it.toString()) }
+    buf.writePresent(value) { writeString(it.toString()) }
 
   override fun readFromBuffer(buf: BinaryBuffer): UUID? =
     buf.readPresent { parseCanonicalUuid(readString()) }

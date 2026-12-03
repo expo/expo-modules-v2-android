@@ -6,6 +6,10 @@ import io.github.expo.modules.v2.binary.readInts
 import io.github.expo.modules.v2.binary.readLongs
 import io.github.expo.modules.v2.binary.readFloats
 import io.github.expo.modules.v2.binary.readDoubles
+import io.github.expo.modules.v2.binary.writeInts
+import io.github.expo.modules.v2.binary.writeLongs
+import io.github.expo.modules.v2.binary.writeFloats
+import io.github.expo.modules.v2.binary.writeDoubles
 
 class IntArrayConverter(isNullable: Boolean) : TypeConverter<IntArray>(isNullable) {
   override val kind: CppType get() = CppType.INT_ARRAY
@@ -18,7 +22,7 @@ class IntArrayConverter(isNullable: Boolean) : TypeConverter<IntArray>(isNullabl
   override fun toJni(value: IntArray?): Any? = value
 
   override fun writeToBuffer(buf: BinaryBuffer, value: IntArray?) =
-    buf.writePresent(value) { putIntArray(it) }
+    buf.writePresent(value) { putInt(it.size).writeInts(it) }
 
   override fun readFromBuffer(buf: BinaryBuffer): IntArray? =
     buf.readPresent { readInts(getInt()) }
@@ -35,7 +39,7 @@ class LongArrayConverter(isNullable: Boolean) : TypeConverter<LongArray>(isNulla
   override fun toJni(value: LongArray?): Any? = value
 
   override fun writeToBuffer(buf: BinaryBuffer, value: LongArray?) =
-    buf.writePresent(value) { putLongArray(it) }
+    buf.writePresent(value) { putInt(it.size).writeLongs(it) }
 
   override fun readFromBuffer(buf: BinaryBuffer): LongArray? =
     buf.readPresent { readLongs(getInt()) }
@@ -52,7 +56,7 @@ class FloatArrayConverter(isNullable: Boolean) : TypeConverter<FloatArray>(isNul
   override fun toJni(value: FloatArray?): Any? = value
 
   override fun writeToBuffer(buf: BinaryBuffer, value: FloatArray?) =
-    buf.writePresent(value) { putFloatArray(it) }
+    buf.writePresent(value) { putInt(it.size).writeFloats(it) }
 
   override fun readFromBuffer(buf: BinaryBuffer): FloatArray? =
     buf.readPresent { readFloats(getInt()) }
@@ -69,7 +73,7 @@ class DoubleArrayConverter(isNullable: Boolean) : TypeConverter<DoubleArray>(isN
   override fun toJni(value: DoubleArray?): Any? = value
 
   override fun writeToBuffer(buf: BinaryBuffer, value: DoubleArray?) =
-    buf.writePresent(value) { putDoubleArray(it) }
+    buf.writePresent(value) { putInt(it.size).writeDoubles(it) }
 
   override fun readFromBuffer(buf: BinaryBuffer): DoubleArray? =
     buf.readPresent { readDoubles(getInt()) }

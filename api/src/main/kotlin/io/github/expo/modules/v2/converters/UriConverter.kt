@@ -4,6 +4,7 @@ import io.github.expo.modules.v2.types.CppType
 import io.github.expo.kolibri.binary.BinaryBuffer
 import java.net.URI
 import io.github.expo.modules.v2.binary.readString
+import io.github.expo.modules.v2.binary.writeString
 
 class UriConverter(
   isNullable: Boolean
@@ -19,7 +20,7 @@ class UriConverter(
     value?.toString()
 
   override fun writeToBuffer(buf: BinaryBuffer, value: URI?) =
-    buf.writePresent(value) { putString(it.toString())}
+    buf.writePresent(value) { writeString(it.toString())}
 
   override fun readFromBuffer(buf: BinaryBuffer): URI? =
     buf.readPresent { URI.create(readString()) }

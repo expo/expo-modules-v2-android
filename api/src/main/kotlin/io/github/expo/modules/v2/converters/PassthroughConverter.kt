@@ -4,6 +4,7 @@ import io.github.expo.modules.v2.binary.BinaryValueCodec
 import io.github.expo.modules.v2.binary.readString
 import io.github.expo.modules.v2.types.CppType
 import io.github.expo.kolibri.binary.BinaryBuffer
+import io.github.expo.modules.v2.binary.writeString
 
 /**
  * A leaf whose Kotlin type is its own bridge type: [T] crosses unchanged, so both passes are the
@@ -130,7 +131,7 @@ internal class StringConverter(
   isNullable: Boolean,
 ) : PassthroughConverter<String>(CppType.STRING, isNullable) {
   override fun writeValue(buf: BinaryBuffer, value: String) {
-    buf.putString(value)
+    buf.writeString(value)
   }
 
   override fun readValue(buf: BinaryBuffer): String = buf.readString()

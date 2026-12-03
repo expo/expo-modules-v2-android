@@ -5,6 +5,7 @@ import io.github.expo.modules.v2.types.CppType
 import kotlin.uuid.ExperimentalUuidApi
 import kotlin.uuid.Uuid
 import io.github.expo.modules.v2.binary.readString
+import io.github.expo.modules.v2.binary.writeString
 
 /**
  * `kotlin.uuid.Uuid`, which crosses as its string form: lowercase hex-and-dash on the way out, and
@@ -26,7 +27,7 @@ class KotlinUuidConverter(
     value?.toString()
 
   override fun writeToBuffer(buf: BinaryBuffer, value: Uuid?) =
-    buf.writePresent(value) { putString(it.toString()) }
+    buf.writePresent(value) { writeString(it.toString()) }
 
   override fun readFromBuffer(buf: BinaryBuffer): Uuid? =
     buf.readPresent { Uuid.parse(readString()) }

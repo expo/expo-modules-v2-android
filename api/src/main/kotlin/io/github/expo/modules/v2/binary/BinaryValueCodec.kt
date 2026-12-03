@@ -25,13 +25,13 @@ object BinaryValueCodec {
       is Long -> buf.putTaggedLong(value)
       is Float -> buf.putTaggedFloat(value)
       is Double -> buf.putTaggedDouble(value)
-      is String -> buf.putTaggedString(value)
+      is String -> buf.putTag(BinaryTag.STRING).writeString(value)
       is List<*> -> writeDynamicList(buf, value)
       is Map<*, *> -> writeDynamicMap(buf, value)
-      is DoubleArray -> buf.putListHeader(value.size, BinaryTag.DOUBLE).putDoubles(value)
-      is IntArray -> buf.putListHeader(value.size, BinaryTag.INT).putInts(value)
-      is LongArray -> buf.putListHeader(value.size, BinaryTag.LONG).putLongs(value)
-      is FloatArray -> buf.putListHeader(value.size, BinaryTag.FLOAT).putFloats(value)
+      is DoubleArray -> buf.putListHeader(value.size, BinaryTag.DOUBLE).writeDoubles(value)
+      is IntArray -> buf.putListHeader(value.size, BinaryTag.INT).writeInts(value)
+      is LongArray -> buf.putListHeader(value.size, BinaryTag.LONG).writeLongs(value)
+      is FloatArray -> buf.putListHeader(value.size, BinaryTag.FLOAT).writeFloats(value)
       is BooleanArray -> {
         buf.putListHeader(value.size, BinaryTag.BOOLEAN)
         for (element in value) buf.putBoolean(element)
@@ -127,7 +127,7 @@ object BinaryValueCodec {
     buf.putMapHeader(map.size)
     for ((key, value) in map) {
       require(key is String) { "Cannot binary-encode a Map with non-String key" }
-      buf.putString(key)
+      buf.writeString(key)
       writeDynamic(buf, value)
     }
   }

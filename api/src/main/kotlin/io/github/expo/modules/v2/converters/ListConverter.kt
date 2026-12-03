@@ -9,6 +9,10 @@ import io.github.expo.modules.v2.binary.readDoubles
 import io.github.expo.modules.v2.binary.readInts
 import io.github.expo.modules.v2.binary.readLongs
 import io.github.expo.modules.v2.binary.readFloats
+import io.github.expo.modules.v2.binary.writeDoubles
+import io.github.expo.modules.v2.binary.writeInts
+import io.github.expo.modules.v2.binary.writeLongs
+import io.github.expo.modules.v2.binary.writeFloats
 
 class ListConverter(
   typeDescriptor: TypeDescriptor.Parametrized,
@@ -55,7 +59,7 @@ class ListConverter(
         when (elementKind) {
           CppType.DOUBLE -> {
             if (list is DoubleArrayList) {
-              putDoubles(list.primitiveValues())
+              writeDoubles(list.primitiveValues())
             } else {
               iterateOver<Double>(list) { putDouble(it) }
             }
@@ -64,7 +68,7 @@ class ListConverter(
 
           CppType.INT -> {
             if (list is IntArrayList) {
-              putInts(list.primitiveValues())
+              writeInts(list.primitiveValues())
             } else {
               iterateOver<Int>(list) { putInt(it) }
             }
@@ -73,7 +77,7 @@ class ListConverter(
 
           CppType.LONG -> {
             if (list is LongArrayList) {
-              putLongs(list.primitiveValues())
+              writeLongs(list.primitiveValues())
             } else {
               iterateOver<Long>(list) { putLong(it) }
             }
@@ -82,7 +86,7 @@ class ListConverter(
 
           CppType.FLOAT -> {
             if (list is FloatArrayList) {
-              putFloats(list.primitiveValues())
+              writeFloats(list.primitiveValues())
             } else {
               iterateOver<Float>(list) { putFloat(it) }
             }
