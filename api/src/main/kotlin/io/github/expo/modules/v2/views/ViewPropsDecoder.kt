@@ -2,6 +2,8 @@ package io.github.expo.modules.v2.views
 
 import io.github.expo.kolibri.CalledFromNative
 import io.github.expo.kolibri.binary.BinaryBuffer
+import io.github.expo.modules.v2.binary.getDoubleList
+import io.github.expo.modules.v2.binary.getStringList
 import io.github.expo.modules.v2.binary.newSharedView
 import io.github.expo.modules.v2.binary.rewind
 import io.github.expo.modules.v2.types.AnyType
@@ -52,7 +54,8 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
    * resets the prop to its default.
    *
    * This one boxes each value through the prop's converter and calls [apply]. A generated decoder
-   * overrides it to read each prop straight into its field.
+   * overrides it to read each prop straight into its field, lists with [getDoubleList] and
+   * [getStringList], which skip boxing each value up front.
    */
   protected open fun decode(base: P, buf: BinaryBuffer, count: Int): P {
     val indices = IntArray(count)

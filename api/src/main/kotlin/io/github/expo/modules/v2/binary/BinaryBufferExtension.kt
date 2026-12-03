@@ -41,3 +41,24 @@ fun BinaryBuffer.getShortString(): String {
   }
   return String(chars)
 }
+
+/**
+ * Reads a `List<Double>` in the format `ListConverter` reads for a non-null list of non-null doubles,
+ * `count: i32, count x f64`. The values stay in one `DoubleArray` and are boxed only when read: the
+ * converter boxes each of them into a `MutableList` up front. For decoders of immutable props, which
+ * never change the list.
+ */
+fun BinaryBuffer.getDoubleList(): List<Double> = DoubleArrayList(getDoubles(getInt()))
+
+/**
+ * Reads a `List<String>` in the format `ListConverter` reads for a non-null list of non-null strings,
+ * `count: i32, count x string`, with [getShortString]. For decoders of immutable props.
+ */
+fun BinaryBuffer.getStringList(): List<String> = Array(getInt()) { getShortString() }.asList()
+
+/** A read-only list over [values]. */
+private class DoubleArrayList(private val values: DoubleArray) : AbstractList<Double>(), RandomAccess {
+  override val size: Int get() = values.size
+
+  override fun get(index: Int): Double = values[index]
+}
