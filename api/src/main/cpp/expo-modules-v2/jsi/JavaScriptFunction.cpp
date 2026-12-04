@@ -387,7 +387,7 @@ namespace expo::modules::v2::jsi {
       values.reserve(count);
       for (size_t i = 0; i < count; i++) {
         const kolibri::Ref<kolibri::JObject> element = args->getElement(env, static_cast<jsize>(i));
-        values.push_back(decodeFromJni(env, rt, element.get(), signature.params[i]));
+        values.push_back(decodeResultFromJni(env, rt, element.get(), signature.params[i]));
       }
 
       result = function_->call(rt, static_cast<const Value*>(values.data()), count);

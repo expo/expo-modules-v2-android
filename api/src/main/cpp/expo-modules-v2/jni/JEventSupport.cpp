@@ -95,7 +95,7 @@ namespace expo::modules::v2 {
         return;
       }
 
-      deliver(*target, decodeFromJni(env, target->rt, value, target->spec.payloadType));
+      deliver(*target, decodeResultFromJni(env, target->rt, value, target->spec.payloadType));
     }
 
     /** The payload arrived on the shared binary buffer, [payloadLength] bytes of it. */

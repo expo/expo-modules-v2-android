@@ -228,7 +228,7 @@ namespace expo::modules::v2::async {
       return;
     }
 
-    settle(id, decodeFromJni(env, rt, value, found->second.returnType), false);
+    settle(id, decodeResultFromJni(env, rt, value, found->second.returnType), false);
   }
 
   void AsyncRuntimeState::resolveWithValue(const uint64_t id, facebook::jsi::Value&& value) {
