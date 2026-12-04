@@ -114,6 +114,16 @@ namespace expo::modules::v2 {
 
     [[nodiscard]] bool isPrimitive() const noexcept;
 
+    /**
+     * Whether a JNI value of this type decodes as the dynamic buffer codec decodes it: an `Any`, or a
+     * list or map of nothing but strings, scalars, primitive arrays, `Any` and more such lists and
+     * maps. Such a value, out of a JNI slot, can be decoded through the buffer instead - one JNI call
+     * for the whole value rather than several for every element (see `decodeResultFromJni`).
+     */
+    [[nodiscard]] bool decodesAsDynamic() const noexcept {
+      return dynamicSafe_ && (kind_ == CppType::ANY || kind_ == CppType::LIST || kind_ == CppType::MAP);
+    }
+
     [[nodiscard]] const ExpectedType& listElement() const;
 
     [[nodiscard]] const ExpectedType& mapValue() const;
@@ -137,10 +147,14 @@ namespace expo::modules::v2 {
 
     [[nodiscard]] static CppType kindOf(const Shape& shape) noexcept;
 
+    [[nodiscard]] static bool dynamicSafeOf(const Shape& shape) noexcept;
+
     Shape shape_;
     // Derived from shape_
     CppType kind_;
     bool nullable_ = false;
     bool usesBuffer_ = false;
+    /** Derived from shape_: this type and everything in it decode as the dynamic codec does. */
+    bool dynamicSafe_ = false;
   };
 } // namespace expo::modules::v2

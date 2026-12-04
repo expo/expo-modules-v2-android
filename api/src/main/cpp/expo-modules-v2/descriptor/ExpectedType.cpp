@@ -48,7 +48,8 @@ namespace expo::modules::v2 {
   ) : shape_(type),
       kind_(toCppType(type)),
       nullable_(nullable),
-      usesBuffer_(usesBuffer) {
+      usesBuffer_(usesBuffer),
+      dynamicSafe_(dynamicSafeOf(shape_)) {
     if (nullable && type == LeafType::UNIT) {
       throwInvalidArgument({"A UNIT ExpectedType cannot carry the nullable flag"});
     }
@@ -461,6 +462,29 @@ namespace expo::modules::v2 {
   ) : shape_(std::move(shape)),
       kind_(kindOf(shape_)),
       nullable_(nullable),
-      usesBuffer_(usesBuffer) {
+      usesBuffer_(usesBuffer),
+      dynamicSafe_(dynamicSafeOf(shape_)) {
+  }
+
+  bool ExpectedType::dynamicSafeOf(const Shape& shape) noexcept {
+    if (const auto* leaf = std::get_if<LeafType>(&shape)) {
+      switch (*leaf) {
+        // A JSI handle and Unit only cross in a slot, which the dynamic codec leaves to JNI.
+        case LeafType::JS_VALUE:
+        case LeafType::JS_OBJECT:
+        case LeafType::UNIT:
+          return false;
+        default:
+          return true;
+      }
+    }
+    if (const auto* list = std::get_if<List>(&shape)) {
+      return list->element->dynamicSafe_;
+    }
+    if (const auto* map = std::get_if<Map>(&shape)) {
+      return map->value->dynamicSafe_;
+    }
+    // A record, shared object, tuple, union or function decodes by its own schema.
+    return false;
   }
 }

@@ -161,7 +161,7 @@ namespace expo::modules::v2 {
         call.env->CallNonvirtualObjectMethodA(call.receiver, call.declaringClass, call.method, call.args)
       );
       rethrowPendingAsJSError(call.rt, call.env);
-      return decodeFromJni(
+      return decodeResultFromJni(
         call.env,
         call.rt,
         result.get(),
@@ -175,7 +175,7 @@ namespace expo::modules::v2 {
         call.env->CallStaticObjectMethodA(call.declaringClass, call.method, call.args)
       );
       rethrowPendingAsJSError(call.rt, call.env);
-      return decodeFromJni(
+      return decodeResultFromJni(
         call.env,
         call.rt,
         result.get(),
