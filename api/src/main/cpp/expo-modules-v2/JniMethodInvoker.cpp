@@ -229,25 +229,28 @@ namespace expo::modules::v2 {
       const facebook::jsi::Value* args,
       jvalue* values
     ) {
-      const auto overflowSlots = JTrampoline::prepareOverflowArguments(env);
-
       // Payload values land in the overflow slots CONSECUTIVELY, in the order they would have been
       // written to the buffer - not at their declared argument index. That is what lets the Kotlin
       // cursor read them incrementally, so a trampoline body reads its payload the same way whether
       // it arrived in the buffer or in these slots.
+      //
+      // The slots are one array per thread, so they are taken only once every argument is encoded:
+      // encoding runs JavaScript (a getter of an argument), which can make a call that overflows too.
+      std::array<jobject, config::kMaxFunctionArgs> payload{};
       size_t slot = 0;
-      size_t payloadSlot = 0;
+      size_t payloadCount = 0;
       for (size_t i = 0; i < spec.argTypes.size(); i++) {
         const ExpectedType& type = spec.argTypes[i];
         if (type.usesBuffer()) {
-          overflowSlots->setElement(
-            env,
-            static_cast<jsize>(payloadSlot++),
-            encodeToJni(env, rt, args[i], type)
-          );
+          payload[payloadCount++] = encodeToJni(env, rt, args[i], type);
         } else {
           values[slot++] = encodeToJniValue(env, rt, args[i], type);
         }
+      }
+
+      const auto overflowSlots = JTrampoline::prepareOverflowArguments(env);
+      for (size_t i = 0; i < payloadCount; i++) {
+        overflowSlots->setElement(env, static_cast<jsize>(i), payload[i]);
       }
       values[slot].i = JTrampoline::kOverflowArgumentsSentinel;
       return slot + 1;

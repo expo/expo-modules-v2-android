@@ -29,6 +29,10 @@ private class NestedModule : Module() {
   @JS
   fun join(values: List<String>): String = values.joinToString("+")
 
+  /** A payload larger than the buffer, then a record: both cross as overflow arguments. */
+  @JS
+  fun bigThenLabel(values: List<String>, label: NestedLabel): String = "${values.size}:${values.first().length}:${label.text}"
+
   /** A buffered result. */
   @JS
   fun split(text: String): List<String> = text.split(",")
@@ -69,6 +73,22 @@ class NestedBufferTest {
       // Both calls work again afterwards.
       assertEquals("a|b", runtime.evaluateAsString("N.split('a,b').join('|')"))
       assertEquals("X:1.0", runtime.evaluateAsString("N.label({ text: 'X', size: 1 })"))
+    }
+  }
+
+  @Test
+  fun `a getter that makes an overflowing call while an overflowing call encodes its arguments`() {
+    HermesRuntime().use { runtime ->
+      runtime.moduleRegistry.register(NestedModule())
+      runtime.evaluate("globalThis.N = expo.modules.Nested; globalThis.big = Array(300).fill('v'.repeat(1024))")
+      // The outer list doesn't fit the buffer, so its arguments cross as overflow slots; the getter's
+      // call doesn't fit either, and crosses the same way while the outer one is half encoded.
+      assertEquals(
+        "300:1024:300:1024:inner",
+        runtime.evaluateAsString(
+          "N.bigThenLabel(big, { get text() { return N.bigThenLabel(big, { text: 'inner', size: 1 }); }, size: 2 })",
+        ),
+      )
     }
   }
 }
