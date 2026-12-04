@@ -203,6 +203,14 @@ namespace expo::modules::v2 {
       }
 
       const kolibri::binary::BinaryBuffer::Claim claim;
+      if (!claim) [[unlikely]] {
+        // Called from JavaScript that runs while another call encodes its arguments into the
+        // buffer, such as a getter of one of them: the result was written over them.
+        throwJSError(call.rt, {
+          "A native function returned its result through the bridge buffer while another native "
+          "call was reading its arguments from it",
+        });
+      }
       kolibri::binary::Reader reader{
         .position = claim.buffer().data(),
         .end = claim.buffer().data() + static_cast<size_t>(written)
@@ -302,6 +310,11 @@ namespace expo::modules::v2 {
       // The claim ends with this function, not with the call: the payload stays in the buffer for
       // the callee to read, but nothing else may write it until the callee has done so.
       const kolibri::binary::BinaryBuffer::Claim bufferClaim;
+      if (!bufferClaim) [[unlikely]] {
+        // Another call is encoding its arguments into the buffer - this one comes from JavaScript
+        // it runs, such as a getter of one of them. Cross the way a payload that doesn't fit does.
+        throw kolibri::binary::BufferOverflow{};
+      }
       auto& out = bufferClaim.buffer();
       out.clear();
 
