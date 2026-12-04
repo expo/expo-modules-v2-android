@@ -120,6 +120,14 @@ namespace expo::modules::v2 {
      * maps. Such a value, out of a JNI slot, can be decoded through the buffer instead - one JNI call
      * for the whole value rather than several for every element (see `decodeResultFromJni`).
      */
+    /**
+     * Whether the dynamic buffer codec builds the same Java value from a JavaScript value as the JNI
+     * encoder of this type does: an `Any`, or a list or map whose elements are nullable `Any` or
+     * nullable lists and maps of the same. Such an argument out of an array or plain object can be
+     * encoded through the buffer and read back by Kotlin in one call (see `encodeToJni`).
+     */
+    [[nodiscard]] bool encodesAsDynamic() const noexcept { return dynamicArgSafe_; }
+
     [[nodiscard]] bool decodesAsDynamic() const noexcept {
       return dynamicSafe_ && (kind_ == CppType::ANY || kind_ == CppType::LIST || kind_ == CppType::MAP);
     }
@@ -149,6 +157,8 @@ namespace expo::modules::v2 {
 
     [[nodiscard]] static bool dynamicSafeOf(const Shape& shape) noexcept;
 
+    [[nodiscard]] static bool dynamicArgSafeOf(const Shape& shape) noexcept;
+
     Shape shape_;
     // Derived from shape_
     CppType kind_;
@@ -156,5 +166,7 @@ namespace expo::modules::v2 {
     bool usesBuffer_ = false;
     /** Derived from shape_: this type and everything in it decode as the dynamic codec does. */
     bool dynamicSafe_ = false;
+    /** Derived from shape_: see [encodesAsDynamic]. */
+    bool dynamicArgSafe_ = false;
   };
 } // namespace expo::modules::v2

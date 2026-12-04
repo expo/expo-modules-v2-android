@@ -12,4 +12,8 @@ namespace expo::modules::v2 {
   jint JTrampoline::writeDynamic(JNIEnv* env, jobject value) {
     return writeDynamic_(env, value);
   }
+
+  kolibri::Ref<> JTrampoline::readDynamic(JNIEnv* env, const jint offset, const jint length) {
+    return readDynamic_(env, offset, length);
+  }
 }

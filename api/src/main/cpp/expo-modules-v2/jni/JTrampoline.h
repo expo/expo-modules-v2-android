@@ -25,6 +25,12 @@ namespace expo::modules::v2 {
      */
     static jint writeDynamic(JNIEnv* env, jobject value);
 
+    /**
+     * The value the dynamic codec wrote at [offset] of the calling thread's bridge buffer, [length]
+     * bytes long, as Kotlin reads it. The caller holds the buffer's claim.
+     */
+    static kolibri::Ref<> readDynamic(JNIEnv* env, jint offset, jint length);
+
   private:
     static constexpr StaticMethod<"takeOverflowResult", kolibri::Ref<>()> takeOverflowResult_{};
     static constexpr StaticMethod<
@@ -32,5 +38,6 @@ namespace expo::modules::v2 {
       kolibri::Ref<kolibri::JObjectArray>()
     > prepareOverflowArguments_{};
     static constexpr StaticMethod<"writeDynamic", jint(jobject)> writeDynamic_{};
+    static constexpr StaticMethod<"readDynamic", kolibri::Ref<>(jint, jint)> readDynamic_{};
   };
 }

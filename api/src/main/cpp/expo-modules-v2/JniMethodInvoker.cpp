@@ -328,7 +328,7 @@ namespace expo::modules::v2 {
         if (type.usesBuffer()) {
           encodeToBuffer(rt, args[i], type, out);
         } else {
-          values[slot] = encodeToJniValue(env, rt, args[i], type);
+          values[slot] = encodeToJniValue(env, rt, args[i], type, &out);
           slot++;
         }
       }

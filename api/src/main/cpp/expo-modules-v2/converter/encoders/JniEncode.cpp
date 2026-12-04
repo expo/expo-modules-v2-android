@@ -1,6 +1,10 @@
 #include <expo-modules-v2/converter/encoders/JniEncode.h>
 
+#include <optional>
+
+#include <expo-modules-v2/converter/encoders/BufferEncode.h>
 #include <expo-modules-v2/converter/encoders/EncodeCommon.h>
+#include <expo-modules-v2/jni/JTrampoline.h>
 #include <expo-modules-v2/converter/JsiStringCodec.h>
 #include <expo-modules-v2/converter/encoders/JniEncoder.h>
 #include <expo-modules-v2/jsi/JavaScriptValue.h>
@@ -10,11 +14,66 @@
 #include <kolibri/class.h>
 
 namespace expo::modules::v2 {
+  namespace {
+    /** Whether the JNI encoder of a dynamic [kind] takes [object] the way the dynamic codec does. */
+    bool fitsDynamicShape(facebook::jsi::Runtime& rt, const facebook::jsi::Object& object, const CppType kind) {
+      switch (kind) {
+        case CppType::LIST:
+          return object.isArray(rt);
+        case CppType::MAP:
+          // The map encoder reads any object's own properties; the codec turns these into a list,
+          // a byte array or an error.
+          return !object.isArray(rt) && !object.isFunction(rt) && !object.isArrayBuffer(rt);
+        default:
+          return true;
+      }
+    }
+
+    /** [value] through the buffer, or null when it is in use by someone else or the value doesn't fit. */
+    jobject encodeThroughBuffer(
+      JNIEnv* env,
+      facebook::jsi::Runtime& rt,
+      const facebook::jsi::Value& value,
+      kolibri::binary::BinaryBuffer* claimed
+    ) {
+      std::optional<kolibri::binary::BinaryBuffer::Claim> claim;
+      kolibri::binary::BinaryBuffer* out = claimed;
+      if (out == nullptr) {
+        claim.emplace();
+        if (!*claim) {
+          return nullptr;
+        }
+        out = &claim->buffer();
+        out->clear();
+      }
+
+      // Whatever happens, the caller's bytes end where they did.
+      struct Restore {
+        kolibri::binary::BinaryBuffer& buffer;
+        size_t size;
+
+        ~Restore() { buffer.setSize(size); }
+      } restore{.buffer = *out, .size = out->size()};
+
+      try {
+        encodeToBufferDynamic(rt, value, *out);
+      } catch (const kolibri::binary::BufferOverflow&) {
+        return nullptr;
+      }
+      return JTrampoline::readDynamic(
+        env,
+        static_cast<jint>(restore.size),
+        static_cast<jint>(out->size() - restore.size)
+      ).release();
+    }
+  } // namespace
+
   jvalue encodeToJniValue(
     JNIEnv* env,
     facebook::jsi::Runtime& rt,
     const facebook::jsi::Value& value,
-    const ExpectedType& type
+    const ExpectedType& type,
+    kolibri::binary::BinaryBuffer* claimed
   ) {
     jvalue out;
 
@@ -40,7 +99,7 @@ namespace expo::modules::v2 {
       }
     }
 
-    out.l = encodeToJni(env, rt, value, type);
+    out.l = encodeToJni(env, rt, value, type, claimed);
     return out;
   }
 
@@ -48,7 +107,8 @@ namespace expo::modules::v2 {
     JNIEnv* env,
     facebook::jsi::Runtime& rt,
     const facebook::jsi::Value& value,
-    const ExpectedType& type
+    const ExpectedType& type,
+    kolibri::binary::BinaryBuffer* claimed
   ) {
     const CppType kind = type.kind();
 
@@ -61,6 +121,13 @@ namespace expo::modules::v2 {
         return nullptr;
       }
       throwNullInNonNullable(type);
+    }
+
+    if (type.encodesAsDynamic() && value.isObject()
+      && fitsDynamicShape(rt, value.getObject(rt), type.kind())) {
+      if (const jobject encoded = encodeThroughBuffer(env, rt, value, claimed)) {
+        return encoded;
+      }
     }
 
     return type.visit<jobject>(

@@ -49,7 +49,8 @@ namespace expo::modules::v2 {
       kind_(toCppType(type)),
       nullable_(nullable),
       usesBuffer_(usesBuffer),
-      dynamicSafe_(dynamicSafeOf(shape_)) {
+      dynamicSafe_(dynamicSafeOf(shape_)),
+      dynamicArgSafe_(dynamicArgSafeOf(shape_)) {
     if (nullable && type == LeafType::UNIT) {
       throwInvalidArgument({"A UNIT ExpectedType cannot carry the nullable flag"});
     }
@@ -463,7 +464,26 @@ namespace expo::modules::v2 {
       kind_(kindOf(shape_)),
       nullable_(nullable),
       usesBuffer_(usesBuffer),
-      dynamicSafe_(dynamicSafeOf(shape_)) {
+      dynamicSafe_(dynamicSafeOf(shape_)),
+      dynamicArgSafe_(dynamicArgSafeOf(shape_)) {
+  }
+
+  bool ExpectedType::dynamicArgSafeOf(const Shape& shape) noexcept {
+    if (const auto* leaf = std::get_if<LeafType>(&shape)) {
+      // A typed scalar converts the number or string it gets; only `Any` takes it as it is.
+      return *leaf == LeafType::ANY;
+    }
+    // An element JavaScript sets to null is null in the codec, where a non-null one has to throw.
+    const auto elementFits = [](const ExpectedType& element) {
+      return element.nullable_ && element.dynamicArgSafe_;
+    };
+    if (const auto* list = std::get_if<List>(&shape)) {
+      return elementFits(*list->element);
+    }
+    if (const auto* map = std::get_if<Map>(&shape)) {
+      return elementFits(*map->value);
+    }
+    return false;
   }
 
   bool ExpectedType::dynamicSafeOf(const Shape& shape) noexcept {

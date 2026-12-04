@@ -46,10 +46,13 @@ object Trampoline {
       _overflowResult.get().value = value
     }
 
-  /** One thread's views of its bridge buffer: the arguments it reads and the result it writes. */
+  /** One thread's views of its bridge buffer: the arguments it reads, the result it writes, and more. */
   private class ThreadViews(val thread: Thread) {
     val arguments = BufferTrampolineArguments(BinaryBuffer.newSharedView())
     val result: BinaryBuffer = BinaryBuffer.newSharedView()
+
+    /** For [readDynamic], apart from the other two. */
+    val dynamic: BinaryBuffer = BinaryBuffer.newSharedView()
   }
 
   private val threadViews = ThreadLocal<ThreadViews>()
@@ -76,6 +79,7 @@ object Trampoline {
   private val argumentsView get() = views().arguments
 
   private val resultView get() = views().result.also { it.rewind() }
+
 
   @JvmStatic
   fun arguments(payloadLength: Int): TrampolineArguments {
@@ -134,6 +138,21 @@ object Trampoline {
       // The JNI decoder takes over, and reports the value it cannot convert as it always did.
       -1
     }
+  }
+
+  /**
+   * The value native code wrote at [offset] of the calling thread's buffer with the dynamic codec,
+   * [length] bytes: an `Any`, `List` or `Map` argument that would otherwise be built over JNI an
+   * element at a time. Native code may have written it after a call's own arguments, which this
+   * leaves where they are.
+   */
+  @JvmStatic
+  @CalledFromNative(by = "expo-modules-v2/jni/JTrampoline.h")
+  fun readDynamic(offset: Int, length: Int): Any? {
+    val buf = views().dynamic
+    buf.limit = offset + length
+    buf.position = offset
+    return BinaryValueCodec.readDynamic(buf)
   }
 
   @JvmStatic
