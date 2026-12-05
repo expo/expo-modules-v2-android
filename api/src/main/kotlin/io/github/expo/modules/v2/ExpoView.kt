@@ -16,6 +16,16 @@ package io.github.expo.modules.v2
  * class CardsModule : Module()
  * ```
  *
+ * A view declared inside its module's class needs no listing:
+ *
+ * ```kotlin
+ * @ExpoModule(name = "Cards")
+ * class CardsModule : Module() {
+ *   @ExpoView
+ *   class CardView(context: Context) : ExpoNativeView<CardProps>(context)
+ * }
+ * ```
+ *
  * The compiler plugin generates the view's
  * [ViewType][io.github.expo.modules.v2.views.ViewType], which creates the view and decodes its props.
  */

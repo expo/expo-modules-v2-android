@@ -93,7 +93,12 @@ class ExpoViewCheckers(session: FirSession) : FirAdditionalCheckersExtension(ses
     ) {
       val session = context.session
       val annotation = declaration.symbol.expoModuleAnnotation(session) ?: return
-      val views = annotation.classListArgument(Identifiers.Names.ARG_VIEWS)
+      // The listed views, then the nested ones, as the backend orders them.
+      val nested = declaration.declarations
+        .filterIsInstance<FirRegularClass>()
+        .map { it.symbol }
+        .filter { it.isExpoView(session) }
+      val views = (annotation.classListArgument(Identifiers.Names.ARG_VIEWS) + nested).distinct()
 
       val names = mutableSetOf<String>()
       for (view in views) {

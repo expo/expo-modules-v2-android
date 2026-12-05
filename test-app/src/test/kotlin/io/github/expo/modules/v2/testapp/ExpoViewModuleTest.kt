@@ -39,6 +39,13 @@ class TilesModule : Module() {
   fun answer(): Int = 42
 }
 
+/** A view declared inside its module, which the module doesn't list. */
+@ExpoModule(name = "Chips")
+class ChipsModule : Module() {
+  @ExpoView
+  class ChipView(val context: Any) : NativeView<TileProps>
+}
+
 /** The views of a module, as the host registers them and as JavaScript reads them from the module. */
 class ExpoViewModuleTest {
   companion object {
@@ -115,6 +122,18 @@ class ExpoViewModuleTest {
       eval("expo.modules.Tiles.__expo_default_view__.component").getString(),
     )
     assertEquals("TileView", eval("factoryCalls[0].displayName").getString())
+  }
+
+  @Test
+  fun `a view declared inside its module is one of its views without being listed`() {
+    runtime.moduleRegistry.register(ChipsModule())
+    eval(FACTORY)
+
+    assertEquals(
+      listOf("ViewManagerAdapter_Chips", "ViewManagerAdapter_Chips_ChipView"),
+      runtime.moduleRegistry.views().map { it.componentName },
+    )
+    assertEquals("ViewManagerAdapter_Chips_ChipView", eval("expo.modules.Chips.ChipView.component").getString())
   }
 
   @Test
