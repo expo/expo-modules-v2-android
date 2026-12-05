@@ -270,9 +270,17 @@ class ModuleBuilderTest {
   }
 
   @Test
-  fun `functions support at most eight arguments`() {
+  fun `functions support at most sixteen arguments`() {
     builder().function(
-      "eight",
+      "sixteen",
+      int,
+      int,
+      int,
+      int,
+      int,
+      int,
+      int,
+      int,
       int,
       int,
       int,
@@ -285,7 +293,15 @@ class ModuleBuilderTest {
     )
     val error = assertFailsWith<IllegalArgumentException> {
       builder().function(
-        "nine",
+        "seventeen",
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
+        int,
         int,
         int,
         int,
@@ -298,7 +314,7 @@ class ModuleBuilderTest {
         returns = int,
       )
     }
-    assertTrue("at most 8" in error.message!!, error.message)
+    assertTrue("at most 16" in error.message!!, error.message)
   }
 
   @Test

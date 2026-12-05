@@ -21,7 +21,7 @@ namespace expo::modules::v2::config {
    * MUST stay in sync with Kotlin `Trampoline.MAX_ARGUMENTS` (:api) and `Identifiers.MAX_ARGUMENTS`
    * (:compiler-plugin), which reject a declaration over the limit at run time and compile time.
    */
-  inline constexpr size_t kMaxFunctionArgs = 8;
+  inline constexpr size_t kMaxFunctionArgs = 16;
 
   // --- Views -------------------------------------------------------------------------------------
 

@@ -300,5 +300,9 @@ object Identifiers {
 
   // MUST stay in sync with `Trampoline.MAX_ARGUMENTS` in `:api` and `config::kMaxFunctionArgs` in
   // `expo-modules-v2/Config.h`.
-  const val MAX_ARGUMENTS = 8
+  const val MAX_ARGUMENTS = 16
+
+  // The most parameters a function-type parameter (a JavaScript function handed to Kotlin) may have:
+  // `JSFunctions.kt` in `:api` has a caller class for each arity up to this one.
+  const val MAX_FUNCTION_TYPE_ARGUMENTS = 8
 }

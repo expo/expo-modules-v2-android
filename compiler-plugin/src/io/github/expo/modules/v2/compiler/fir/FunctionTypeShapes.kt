@@ -42,8 +42,8 @@ internal fun functionTypeShape(declaration: FirFunction, session: FirSession): S
       type.isExtensionFunctionType(session) ->
         "take a function type with a receiver - JavaScript passes its arguments by position"
 
-      type.typeArguments.size - 1 > Identifiers.MAX_ARGUMENTS ->
-        "take a function type with more than ${Identifiers.MAX_ARGUMENTS} parameters"
+      type.typeArguments.size - 1 > Identifiers.MAX_FUNCTION_TYPE_ARGUMENTS ->
+        "take a function type with more than ${Identifiers.MAX_FUNCTION_TYPE_ARGUMENTS} parameters"
 
       type.typeArguments.any { it.type?.containsLambdaType() == true } ->
         "take a function type that takes or returns another function type"
