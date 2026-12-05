@@ -1,6 +1,8 @@
 #pragma once
 
 #include <array>
+#include <atomic>
+#include <functional>
 #include <memory>
 #include <optional>
 #include <string>
@@ -12,6 +14,7 @@
 #include <jsi/jsi.h>
 
 #include <kolibri/Ref.h>
+#include <kolibri/binary/BinaryBuffer.h>
 
 #include <expo-modules-v2/Config.h>
 #include <expo-modules-v2/descriptor/ViewPropSpec.h>
@@ -80,6 +83,17 @@ namespace expo::modules::v2::views {
       PropMask ownProps{};
     };
 
+    /** How [stage] stages. */
+    struct StageOptions {
+      /**
+       * Decode in the calling thread's batch (`ViewPropsBatch`) when the decoder can: the result's
+       * handle is then reserved, and filled by the batch's next flush, which must come before
+       * anything reads it. Otherwise they are staged at once: when the decoder doesn't decode in
+       * batches, and for a commit that sets a prop crossing as a JNI object or needing the slow mode.
+       */
+      bool batch = false;
+    };
+
     /** Describes and stages the props of [decoder], a `ViewPropsDecoder`. */
     ViewPropsCodec(JNIEnv* env, jobject decoder);
 
@@ -105,15 +119,56 @@ namespace expo::modules::v2::views {
     [[nodiscard]] StageResult stage(
       facebook::jsi::Runtime& rt,
       const facebook::jsi::Object& props,
+      int64_t baseHandle,
+      const StageOptions& options
+    ) const;
+
+    [[nodiscard]] StageResult stage(
+      facebook::jsi::Runtime& rt,
+      const facebook::jsi::Object& props,
+      int64_t baseHandle
+    ) const;
+
+    /** Gives the value of the prop at an index, which [stageDeferred] and [stagePresent] read once. */
+    using ValueOf = std::function<const facebook::jsi::Value&(size_t index)>;
+
+    /** What [stageDeferred] returns when it can't defer, and the caller has to stage at once. */
+    static constexpr int64_t kNotDeferred = -1;
+
+    /**
+     * Stages the props of [present], whose values [valueOf] gives, on top of the props staged under
+     * [baseHandle], as [stage] does, but encodes them into the calling thread's `ViewPropsBatch` and
+     * returns a reserved handle that the batch's next flush fills, before the commit mounts. Returns 0
+     * when no prop changes, and [kNotDeferred] when the decoder can't decode in batches or the props
+     * need the slow mode: stage them at once then.
+     */
+    [[nodiscard]] int64_t stageDeferred(
+      facebook::jsi::Runtime& rt,
+      const PropMask& present,
+      const ValueOf& valueOf,
       int64_t baseHandle
     ) const;
 
   private:
+    /** The decoder's batch id: -2 until asked, -1 when it can't decode in batches. */
+    mutable std::atomic<int32_t> batchId_{-2};
+
+    /**
+     * Writes one prop's value to [out] in its wire kind. Throws `BufferOverflow` when it doesn't fit, and
+     * for a prop that crosses as a JNI object.
+     */
+    void encodeFast(
+      facebook::jsi::Runtime& rt,
+      size_t index,
+      const facebook::jsi::Value& value,
+      kolibri::binary::BinaryBuffer& out
+    ) const;
+
     /** Stages the props of [present], in one call to `decode`, and returns the new handle or 0. */
     int64_t stagePresent(
       facebook::jsi::Runtime& rt,
-      const facebook::jsi::Object& props,
       const PropMask& present,
+      const ValueOf& valueOf,
       int64_t baseHandle
     ) const;
 

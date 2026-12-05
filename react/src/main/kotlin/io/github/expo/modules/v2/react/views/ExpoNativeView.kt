@@ -22,12 +22,31 @@ abstract class ExpoNativeView<P : Any>(
    */
   open fun didUpdateProps(diff: PropsDiff<P>) = Unit
 
+  /** The last handle a commit gave the view, mounted or not. UI thread only. */
+  private var latestHandle = 0L
+
   /**
    * Mounts the props staged under [handle] (0 when the view has none), when they are not the ones the
    * view has. A released handle mounts nothing; a later update brings newer props.
+   *
+   * Props a batch has yet to decode mount nothing either; [whenDecoded] then hears of this view once
+   * they are (see [ViewPropsDecoder.mount]), and calls [mountDecoded].
    */
-  internal fun mount(handle: Long, decoder: ViewPropsDecoder<P>) {
-    decoder.mount(handle, mountedProps)?.let(::apply)
+  internal fun mount(handle: Long, decoder: ViewPropsDecoder<P>, whenDecoded: ViewPropsDecoder.DecodedListener? = null) {
+    if (handle != 0L) {
+      latestHandle = handle
+    }
+    decoder.mount(handle, mountedProps, whenDecoded = whenDecoded, target = this)?.let(::apply)
+  }
+
+  /**
+   * Mounts the props of [handle], decoded after [mount] first found them: Fabric creates a view ahead
+   * of the commit that decodes its props. Does nothing when a later commit gave the view newer props.
+   */
+  internal fun mountDecoded(handle: Long, decoder: ViewPropsDecoder<P>) {
+    if (handle == latestHandle) {
+      mount(handle, decoder)
+    }
   }
 
   /** Gives a view that React set none of the props of its defaults, once. */
