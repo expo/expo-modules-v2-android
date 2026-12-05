@@ -34,7 +34,15 @@ class BadFunctions : Module() {
         g: Int,
         h: Int,
         i: Int,
-    ): Int = a + b + c + d + e + f + g + h + i
+        j: Int,
+        k: Int,
+        l: Int,
+        m: Int,
+        n: Int,
+        o: Int,
+        p: Int,
+        q: Int,
+    ): Int = a + b + c + d + e + f + g + h + i + j + k + l + m + n + o + p + q
 
     @JS
     val Int.<!JS_UNSUPPORTED_FUNCTION_SHAPE!>extensionProperty<!>: Int get() = this

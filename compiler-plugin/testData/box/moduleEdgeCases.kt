@@ -13,7 +13,7 @@ import io.github.expo.modules.v2.boxsupport.slot
 @ExpoModule
 object Empty : Module()
 
-/** The argument-count boundary the bridge enforces: Trampoline.MAX_ARGUMENTS is 8. */
+/** The argument-count boundary the bridge enforces: Trampoline.MAX_ARGUMENTS is 16. */
 @ExpoModule
 object Arity : Module() {
     @JS
