@@ -13,10 +13,35 @@ import java.nio.BufferOverflowException
 
 @CalledFromNative(by = "expo-modules-v2/jni/JModuleRegistry.h")
 class ModuleRegistry internal constructor(private val context: ExpoContext) {
-  private class Entry(
-    val module: Module,
+  private inner class Entry(
+    /** The module's class, known before a lazily registered module exists. */
+    val type: Class<out Module>,
+    private var factory: (() -> Module)?,
+    created: Module?,
     definition: ModuleBuilder?
   ) {
+    @Volatile
+    private var instance: Module? = created
+
+    /** The module, created on first use when it was registered lazily. */
+    val module: Module
+      get() {
+        instance?.let { return it }
+        synchronized(this) {
+          instance?.let { return it }
+          val created = checkNotNull(factory).invoke()
+          check(type.isInstance(created)) { "The factory of ${type.name} made a ${created.javaClass.name}" }
+          created.bindContext(context)
+          factory = null
+          instance = created
+          return created
+        }
+      }
+
+    /** The module when it exists already. */
+    val moduleIfCreated: Module?
+      get() = instance
+
     lateinit var functions: List<ModuleFunctionDefinition>
       private set
     lateinit var properties: List<ModulePropertyDefinition>
@@ -95,13 +120,26 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
     return entries.flatMap { (name, entry) -> moduleViews(name, entry.views) }
   }
 
-  /** Every registered module, in the order they were registered. */
-  internal fun modules(): List<Module> = synchronized(modules) { modules.values.map { it.module } }
+  /**
+   * Registers a module that declares its exports with [io.github.expo.modules.v2.JS], without
+   * creating it: [factory] runs when JavaScript first reads `expo.modules[name]` or Kotlin first looks
+   * the module up by its class - the way React Native creates its TurboModules. [name] must be the
+   * name the module's `@ExpoModule` declares.
+   */
+  fun <T : Module> registerLazily(name: String, type: Class<T>, factory: () -> T) {
+    synchronized(modules) {
+      require(name !in modules) { "Module '$name' is already registered" }
+      modules[name] = Entry(type, factory, created = null, definition = null)
+    }
+  }
 
-  /** The registered module of [type], or null when there is none. */
+  /** Every registered module that exists, in the order they were registered. */
+  internal fun modules(): List<Module> = synchronized(modules) { modules.values.mapNotNull { it.moduleIfCreated } }
+
+  /** The registered module of [type], created if it was registered lazily, or null when there is none. */
   internal fun <T : Module> module(type: Class<T>): T? {
-    val module = synchronized(modules) { modules.values.firstOrNull { type.isInstance(it.module) }?.module }
-    return module?.let(type::cast)
+    val entry = synchronized(modules) { modules.values.firstOrNull { type.isAssignableFrom(it.type) } }
+    return entry?.module?.let(type::cast)
   }
 
   private fun add(name: String, module: Module, definition: ModuleBuilder?) {
@@ -109,7 +147,7 @@ class ModuleRegistry internal constructor(private val context: ExpoContext) {
       require(name !in modules) { "Module '$name' is already registered" }
 
       module.bindContext(context)
-      modules[name] = Entry(module, definition)
+      modules[name] = Entry(module.javaClass, factory = null, created = module, definition = definition)
     }
   }
 
