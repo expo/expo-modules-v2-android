@@ -215,6 +215,16 @@ namespace expo::modules::v2::events {
       const facebook::jsi::Value* args,
       const size_t count
     ) {
+      // React Native's `NativeEventEmitter` calls `module.addListener(eventName)` with no listener on
+      // a module that has both `addListener` and `removeListeners`, only to tell it a listener was
+      // added; the listener itself goes to `RCTDeviceEventEmitter`. Such a call subscribes nothing.
+      if (count == 2 ? args[1].isUndefined() : count == 1) {
+        if (count < 1 || !args[0].isString()) {
+          throwJSError(rt, {"'addListener' expects an event name as its first argument"});
+        }
+        return facebook::jsi::Value::undefined();
+      }
+
       const facebook::jsi::Object self = thisObjectOf(rt, thisValue, kAddListener);
       const Emitter emitter = emitterOf(rt, self, kAddListener);
       const Declared event = eventOf(rt, emitter, args, count, kAddListener);
