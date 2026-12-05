@@ -39,7 +39,13 @@ class ModuleView(
 ) {
   /** The name of the view's component in React Native. */
   val componentName: String
-    get() = componentNameOf(moduleName, if (isDefault) null else type.jsName)
+    get() = componentNameOf(
+      moduleName, if (isDefault) {
+        null
+      } else {
+        type.jsName
+      }
+    )
 
   companion object {
     /**

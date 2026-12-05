@@ -22,8 +22,20 @@ abstract class GeneratedViewPropsDecoder<P : Any>(
 
   @Suppress("unused")
   @CalledFromNative(by = "expo-modules-v2/views/ViewPropsCodec.h")
-  protected fun decode(baseHandle: Long, payloadLength: Int, releasedCount: Int, mode: Int): Long =
-    stage(baseHandle, payloadLength, releasedCount, mode, ::applyTouched)
+  protected fun decode(
+    baseHandle: Long,
+    payloadLength: Int,
+    releasedCount: Int,
+    mode: Int
+  ): Long {
+    return stage(
+      baseHandle,
+      payloadLength,
+      releasedCount,
+      mode,
+      ::applyTouched
+    )
+  }
 }
 
 /** The generated decoders, by their `@ViewProps` class. */

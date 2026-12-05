@@ -165,7 +165,7 @@ namespace expo::modules::v2::jsi {
           for (const std::string& propName: view.propNames) {
             validAttributes.setProperty(runtime, propName.c_str(), true);
           }
-          // No view events yet.
+          // TODO(@lukmccall): implement view events
           const facebook::jsi::Object directEventTypes(runtime);
 
           facebook::jsi::Value component = factory.getObject(runtime).getFunction(runtime).call(
@@ -304,7 +304,6 @@ namespace expo::modules::v2::jsi {
         );
       }
 
-      // The getters copy what they need from the specs, which the module's state doesn't keep.
       for (const descriptor::ViewSpec& view: desc->views) {
         defineViewGetter(rt, moduleObject, view, moduleName);
       }

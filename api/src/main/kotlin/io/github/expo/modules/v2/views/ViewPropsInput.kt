@@ -233,7 +233,10 @@ class ViewPropsInput internal constructor() {
     }
 
     // A type that crosses as a scalar but isn't one, such as a `Duration` or an `Int`-backed enum,
-    // is converted from it.
+    // is converted from the raw scalar read above. That scalar came from the buffer, not over JNI:
+    // `fromJni` only takes it because its JNI value has the same shape (a boxed `Double`, `Int`, ...).
+    // Unless the prop opts into `buffered()`, it takes no length prefix, presence byte or
+    // `readFromBuffer` call.
     val converter = decoderOf().converterAt(index)
     val value = if (converter.isPassthrough) {
       raw as T

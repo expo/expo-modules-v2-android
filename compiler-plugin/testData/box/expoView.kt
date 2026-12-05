@@ -38,6 +38,25 @@ class CardsModule : Module()
 @ExpoModule(name = "Plain")
 class PlainModule : Module()
 
+/** Nested views need no listing. A nested view listed too comes once, where it is listed. */
+@ExpoModule(name = "Nested", views = [CardView::class, NestedModule.Second::class])
+class NestedModule : Module() {
+    @ExpoView(name = "Inner")
+    class InnerView(val context: String) : NativeView<CardProps>
+
+    @ExpoView
+    class Second(val context: String) : NativeView<CardProps>
+
+    /** Not a view: nested classes without @ExpoView are left alone. */
+    class Helper
+}
+
+@ExpoModule(name = "OnlyNested")
+class OnlyNestedModule : Module() {
+    @ExpoView
+    class Solo(val context: String) : NativeView<CardProps>
+}
+
 fun box(): String {
     val views = CardsModule().`views$ExpoModulesV2`()
     if (views.map { it.jsName } != listOf("CardView", "Fancy")) return "Fail: views are $views"
@@ -55,6 +74,15 @@ fun box(): String {
     if (CardsModule().`views$ExpoModulesV2`()[0] !== views[0]) return "Fail: the view type is made again"
 
     if (PlainModule().`views$ExpoModulesV2`().isNotEmpty()) return "Fail: a module without views lists some"
+
+    // The listed views first, then the nested ones in declaration order, each once.
+    val nested = NestedModule().`views$ExpoModulesV2`().map { it.jsName }
+    if (nested != listOf("CardView", "Second", "Inner")) return "Fail: NestedModule views are $nested"
+    val inner = NestedModule().`views$ExpoModulesV2`()[2].createView("ctx")
+    if (inner !is NestedModule.InnerView || inner.context != "ctx") return "Fail: created $inner"
+
+    val solo = OnlyNestedModule().`views$ExpoModulesV2`().map { it.jsName }
+    if (solo != listOf("Solo")) return "Fail: OnlyNestedModule views are $solo"
 
     return "OK"
 }

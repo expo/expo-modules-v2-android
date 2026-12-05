@@ -44,3 +44,10 @@ class AlsoFine(context: String) : NativeView<CardProps>
 
 @ExpoModule(name = "Duplicates", views = [Fine::class, AlsoFine::class])
 <!EXPO_MODULE_DUPLICATE_VIEW_NAME!>class DuplicatesModule<!> : Module()
+
+/** A nested view counts as one of the module's views, so its name clashes with a listed one. */
+@ExpoModule(name = "Mixed", views = [Fine::class])
+<!EXPO_MODULE_DUPLICATE_VIEW_NAME!>class MixedModule<!> : Module() {
+    @ExpoView(name = "Fine")
+    class Inner(context: String) : NativeView<CardProps>
+}

@@ -4,7 +4,6 @@
 #include <vector>
 
 namespace expo::modules::v2::descriptor {
-  /** One view of a module: the module object gets a lazy getter that creates its React component. */
   struct ViewSpec {
     /** The module object's property: the view's name, or `__expo_default_view__` for the default view. */
     std::string propertyName;

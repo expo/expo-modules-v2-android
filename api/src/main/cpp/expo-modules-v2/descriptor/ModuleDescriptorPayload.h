@@ -14,7 +14,6 @@ namespace expo::modules::v2::descriptor {
     std::vector<HostPropertySpec> properties;
     std::vector<SharedClassSpec> sharedClasses;
     std::vector<EventSpec> events;
-    /** Empty for a shared class. */
     std::vector<ViewSpec> views;
   };
 } // namespace expo::modules::v2::descriptor

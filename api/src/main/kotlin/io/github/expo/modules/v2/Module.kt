@@ -8,10 +8,6 @@ abstract class Module : ExpoObject() {
 
   open fun `name$ExpoModulesV2`(): String? = null
 
-  /**
-   * The views of `@ExpoModule(views = [...])`, which the compiler plugin lists here. Read without
-   * defining the module: React Native has to know every view before the first surface starts.
-   */
   open fun `views$ExpoModulesV2`(): List<ViewType> = emptyList()
 
   open fun onDestroy() = Unit
