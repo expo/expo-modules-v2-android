@@ -11,6 +11,7 @@
 #include <expo-modules-v2/jsi/JavaScriptObject.h>
 #include <expo-modules-v2/jsi/JavaScriptRuntime.h>
 #include <expo-modules-v2/jsi/JavaScriptValue.h>
+#include <expo-modules-v2/views/ViewPropsBatch.h>
 #include <expo-modules-v2/views/ViewPropsNatives.h>
 #include <kolibri/NativeObject.h>
 #include <kolibri/binary/BinaryBuffer.h>
@@ -33,6 +34,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
   expo::modules::v2::JModuleRegistry::registerNatives(env);
   expo::modules::v2::react::ReactRuntime::registerNatives(env);
   expo::modules::v2::views::ViewPropsNatives::registerNatives(env);
+  expo::modules::v2::views::ViewPropsBatch::registerNatives(env);
   expo::modules::v2::react::views::ExpoViewRegistry::registerNatives(env);
   return JNI_VERSION_1_6;
 }
