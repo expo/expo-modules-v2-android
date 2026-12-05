@@ -388,6 +388,29 @@ class EventEmitterTest {
   }
 
   @Test
+  fun `addListener with only an event name, as NativeEventEmitter calls it, subscribes nothing`() {
+    HermesRuntime().use { runtime ->
+      val watcher = runtime.watch()
+
+      // React Native's `NativeEventEmitter` tells the module a listener was added with the event
+      // name alone, for any event name; the listener itself goes to `RCTDeviceEventEmitter`.
+      for (call in listOf("addListener('changed')", "addListener('changed', undefined)", "addListener('notDeclared')")) {
+        assertEquals("undefined", runtime.evaluateAsString("String(expo.modules.Watcher.$call)"), call)
+      }
+      assertEquals(0 to 0, watcher.starts to watcher.stops)
+      assertFalse(watcher.onChanged.isObserved)
+      assertEquals("0", runtime.evaluateAsString("String(expo.modules.Watcher.listenerCount('changed'))"))
+
+      for (call in listOf("addListener(42)", "addListener()", "addListener('changed', 42)")) {
+        val error = runtime.evaluateAsString(
+          "try { expo.modules.Watcher.$call; 'no error'; } catch (e) { String(e.message); }",
+        )
+        assertTrue(error != "no error", "$call: $error")
+      }
+    }
+  }
+
+  @Test
   fun `the observing hooks fire on the first listener and after the last`() {
     HermesRuntime().use { runtime ->
       val watcher = runtime.watch()
