@@ -16,6 +16,9 @@
 #include <kolibri/binary/BinaryBuffer.h>
 #include <kolibri/env.h>
 
+// Last: it brings in fbjni, whose `makeNativeMethod` macro breaks kolibri's headers included after it.
+#include "ExpoBindingsInstaller.h"
+
 // The Android build ships one .so, so this replaces :api's own OnLoad.cpp (excluded from the CMake
 // glob) and registers the Android runtime's natives alongside the shared ones.
 JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
@@ -34,5 +37,7 @@ JNIEXPORT jint JNICALL JNI_OnLoad(JavaVM* vm, void*) {
   expo::modules::v2::react::ReactRuntime::registerNatives(env);
   expo::modules::v2::views::ViewPropsNatives::registerNatives(env);
   expo::modules::v2::react::views::ExpoViewRegistry::registerNatives(env);
+  // The one class here that React Native reaches through fbjni: its BindingsInstaller is a hybrid.
+  facebook::jni::initialize(vm, [] { expo::modules::v2::react::ExpoBindingsInstaller::registerNatives(); });
   return JNI_VERSION_1_6;
 }
