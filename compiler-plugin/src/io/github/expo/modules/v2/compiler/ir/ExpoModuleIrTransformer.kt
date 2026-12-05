@@ -32,6 +32,8 @@ internal class ExpoModuleIrTransformer(
   context: IrPluginContext,
   poet: TypeDescriptorPoet,
 ) : IrVisitorVoid() {
+  private val irFactory = context.irFactory
+  private val irBuiltIns = context.irBuiltIns
   private val policy = TransportPolicy(context, symbols)
   private val members = ExportedMembers(policy)
   private val sharedClasses = SharedClassExports(policy)
@@ -61,6 +63,16 @@ internal class ExpoModuleIrTransformer(
       exported = exported,
       sharedClasses = sharedClassesOf(declaration, annotation),
     )
+    // The views, which the registry lists without defining the module.
+    val views = annotation.classReferenceArgument(Identifiers.Names.ARG_VIEWS)
+    val moduleViews = symbols.functions.moduleViews
+    if (views.isNotEmpty() && moduleViews != null) {
+      val function = inheritedOverride(declaration, Identifiers.Names.VIEWS_FUNCTION, moduleViews)
+      function.body = irFactory.createSyntheticBlockBody().apply {
+        statements += IrSyntheticReturnImpl(irBuiltIns.nothingType, function.symbol, symbols.viewTypeList(irBuiltIns, views))
+      }
+    }
+
     // Lets the registry register the module by name and define it only when JavaScript reads it.
     symbols
       .functions
