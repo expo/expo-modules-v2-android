@@ -16,26 +16,22 @@ import io.github.expo.kolibri.CalledFromNative
  * app runs.
  */
 @DoNotStrip
-@CalledFromNative(by = "expo-modules-v2-react/ExpoBindingsInstaller.h")
+@CalledFromNative(by = "expo-modules-v2-react/ExpoBindingsInstaller.cpp")
 class ExpoBindingsInstaller(
-  private val install: (runtimePointer: Long) -> Unit,
-) : BindingsInstaller(initHybrid()) {
-  init {
-    nativeBind()
-  }
-
-  @DoNotStrip
-  @Suppress("unused") // From native, on the JS thread.
-  private fun onInstall(runtimePointer: Long) = install(runtimePointer)
-
-  private external fun nativeBind()
-
+  install: (runtimePointer: Long) -> Unit,
+) : BindingsInstaller(HybridData().also { initHybrid(it, install) }) {
   private companion object {
     init {
       ExpoModulesV2React.ensureLoaded()
     }
 
+    /** Makes [hybridData] own the C++ installer, which keeps [install] to call. */
     @JvmStatic
-    external fun initHybrid(): HybridData
+    external fun initHybrid(hybridData: HybridData, install: (runtimePointer: Long) -> Unit)
+
+    @JvmStatic
+    @DoNotStrip
+    @Suppress("unused") // From native, on the JS thread.
+    fun onInstall(install: (runtimePointer: Long) -> Unit, runtimePointer: Long) = install(runtimePointer)
   }
 }

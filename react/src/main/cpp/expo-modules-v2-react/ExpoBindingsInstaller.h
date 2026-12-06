@@ -1,61 +1,65 @@
 #pragma once
 
 #include <functional>
+#include <string_view>
+
+#include <jni.h>
 
 #include <fbjni/fbjni.h>
 #include <jsi/jsi.h>
 
 namespace facebook::react {
-  // React Native's `react/runtime/BindingsInstaller.h` and `react/runtime/jni/JBindingsInstaller.h`,
-  // which its prefab does not ship. Declared here with the same layout: `JReactInstance` reaches an
-  // installer through `JBindingsInstaller::cthis()` and calls the virtual below on it.
+  // React Native's `react/runtime/BindingsInstaller.h`, which its prefab does not ship. Declared here
+  // with the same layout: React Native calls the virtual below on the installer it is handed.
+  // scripts/check-bindings-installer-mirror.py checks it against React Native's own.
   class BindingsInstaller {
   public:
     virtual std::function<void(jsi::Runtime& runtime)> getBindingsInstallFunc() {
       return nullptr;
     }
   };
-
-  class JBindingsInstaller : public jni::HybridClass<JBindingsInstaller>, public BindingsInstaller {
-  public:
-    static constexpr auto kJavaDescriptor = "Lcom/facebook/react/runtime/BindingsInstaller;";
-
-    ~JBindingsInstaller() {}
-
-  private:
-    friend HybridBase;
-  };
 } // namespace facebook::react
 
 namespace expo::modules::v2::react {
   /**
-   * The `BindingsInstaller` an app hands React Native's `ReactHostDelegate`. React Native runs its
-   * install function on the JS thread once the runtime exists and before the bundle is evaluated.
-   * It calls `ExpoBindingsInstaller.onInstall(runtimePointer)` in Kotlin, which attaches the
-   * Expo Modules v2 runtime.
+   * The C++ half of `io.github.expo.modules.v2.react.ExpoBindingsInstaller`, the `BindingsInstaller`
+   * an app hands React Native's `ReactHostDelegate`. React Native runs its install function on the JS
+   * thread once the runtime exists and before the bundle is evaluated; it calls the Kotlin
+   * `install` callback with the runtime's address, which attaches the Expo Modules v2 runtime.
+   *
+   * React Native reaches this object through the Java installer's `HybridData`, as a
+   * `JBindingsInstaller*` (`react/runtime/jni/JBindingsInstaller.h`, also unshipped): fbjni's
+   * `BaseHybridClass` first, `BindingsInstaller` second. This class has that layout without fbjni's
+   * `HybridClass` templates, which nothing here needs: the natives are registered through kolibri
+   * like the rest of this library, the `HybridData` is made in Kotlin, and only storing this object
+   * in it goes through fbjni.
    */
-  class ExpoBindingsInstaller
-    : public facebook::jni::HybridClass<ExpoBindingsInstaller, facebook::react::JBindingsInstaller> {
+  class ExpoBindingsInstaller final
+    : public facebook::jni::detail::BaseHybridClass, public facebook::react::BindingsInstaller {
   public:
-    static constexpr auto kJavaDescriptor = "Lio/github/expo/modules/v2/react/ExpoBindingsInstaller;";
+    static constexpr std::string_view descriptor = "io/github/expo/modules/v2/react/ExpoBindingsInstaller";
 
-    static void registerNatives();
+    // Registers `initHybrid`. Call once from this library's JNI_OnLoad.
+    static void registerNatives(JNIEnv* env);
+
+    /**
+     * Made by the `initHybrid` native: calls [onInstall], a static method of [clazz] (the Kotlin
+     * class), with [install], a `(Long) -> Unit`.
+     */
+    ExpoBindingsInstaller(JNIEnv* env, jclass clazz, jmethodID onInstall, jobject install);
+
+    ~ExpoBindingsInstaller() override;
 
     std::function<void(facebook::jsi::Runtime& runtime)> getBindingsInstallFunc() override;
 
+    /** Calls the Kotlin `install` callback with [runtime]'s address. On the JS thread. */
+    void install(facebook::jsi::Runtime& runtime) const;
+
   private:
-    friend HybridBase;
-
-    ExpoBindingsInstaller() = default;
-
-    /** Static: the Kotlin constructor passes the hybrid data to its superclass before `this` exists. */
-    static facebook::jni::local_ref<jhybriddata> initHybrid(facebook::jni::alias_ref<jclass>);
-
-    /** Called by the Kotlin object once constructed, so the install function can call back into it. */
-    static void bind(facebook::jni::alias_ref<jhybridobject> self);
-
-    // The Kotlin object owns this one through its hybrid data, and this one keeps it alive in turn: an
-    // installer lives as long as its React host, which is the process.
-    facebook::jni::global_ref<jhybridobject> javaPart_;
+    // Global references, deleted with this object, which the `HybridData` owns: the Kotlin class and
+    // its static `onInstall(install, runtimePointer)`, and the `install` callback to pass it.
+    jclass class_;
+    jmethodID onInstall_;
+    jobject install_;
   };
 } // namespace expo::modules::v2::react
