@@ -11,7 +11,6 @@
 namespace facebook::react {
   // React Native's `react/runtime/BindingsInstaller.h`, which its prefab does not ship. Declared here
   // with the same layout: React Native calls the virtual below on the installer it is handed.
-  // scripts/check-bindings-installer-mirror.py checks it against React Native's own.
   class BindingsInstaller {
   public:
     virtual std::function<void(jsi::Runtime& runtime)> getBindingsInstallFunc() {
