@@ -187,6 +187,24 @@ class ExpoViewMountingTest {
   }
 
   @Test
+  fun `an update that Reanimated or setNativeProps sends from folly dynamic mounts the staged props`() {
+    val first = encoded.commit(null, "title" to "Card")
+    create(JavaOnlyMap.of(key, first))
+
+    // `cloneProps` staged the own props from the `folly::dynamic` and keeps the handle in the raw
+    // props, with the base view props. Whatever own prop value is left in the map (an animation that
+    // merges raw props after `cloneProps`) is ignored: the staged props are the source of truth.
+    surface.updateProps(
+      tag,
+      JavaOnlyMap.of("opacity", 0.5, "title", "from the map", key, encoded.commit(first, "radius" to 8.0)),
+    )
+
+    assertEquals(listOf("radius"), view().diffs.last().changedNames)
+    assertEquals(CardProps(title = "Card", radius = 8.0), view().props)
+    assertEquals(0.5f, view().alpha)
+  }
+
+  @Test
   fun `a view that React set none of the props of starts from the defaults`() {
     create(JavaOnlyMap.of())
 

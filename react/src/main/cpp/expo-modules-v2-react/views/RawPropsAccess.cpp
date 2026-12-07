@@ -25,12 +25,14 @@ namespace {
   struct RawPropsMode : FieldTag<RawPropsMode, RawProps::Mode RawProps::*> {};
   struct RawPropsRuntime : FieldTag<RawPropsRuntime, facebook::jsi::Runtime* RawProps::*> {};
   struct RawPropsValue : FieldTag<RawPropsValue, facebook::jsi::Value RawProps::*> {};
+  struct RawPropsDynamic : FieldTag<RawPropsDynamic, folly::dynamic RawProps::*> {};
   struct RawPropsParserKeys : FieldTag<RawPropsParserKeys, std::vector<std::string_view> RawPropsParser::*> {};
 
   // Explicit instantiations may name private members.
   template struct PrivateField<RawPropsMode, &RawProps::mode_>;
   template struct PrivateField<RawPropsRuntime, &RawProps::runtime_>;
   template struct PrivateField<RawPropsValue, &RawProps::value_>;
+  template struct PrivateField<RawPropsDynamic, &RawProps::dynamic_>;
   template struct PrivateField<RawPropsParserKeys, &RawPropsParser::keys_>;
 
   /** The private field named by [Tag] of [object]. */
@@ -54,5 +56,13 @@ namespace expo::modules::v2::react::views {
       .runtime = *field<RawPropsRuntime>(rawProps),
       .value = field<RawPropsValue>(rawProps),
     };
+  }
+
+  const folly::dynamic* dynamicRawProps(const RawProps& rawProps) {
+    if (field<RawPropsMode>(rawProps) != RawProps::Mode::Dynamic) {
+      return nullptr;
+    }
+
+    return &field<RawPropsDynamic>(rawProps);
   }
 } // namespace expo::modules::v2::react::views

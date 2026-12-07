@@ -2,12 +2,17 @@
 
 #include <exception>
 #include <stdexcept>
+#include <string>
 #include <utility>
+#include <vector>
 
 #include <react/featureflags/ReactNativeFeatureFlags.h>
 
 #include <expo-modules-v2/utils/Log.h>
 
+#include <expo-modules-v2/views/TreePropsSource.h>
+
+#include "FollyTreeAdapter.h"
 #include "RawPropsAccess.h"
 
 #ifndef RN_SERIALIZABLE_STATE
@@ -25,6 +30,22 @@ namespace expo::modules::v2::react::views {
       }
       const folly::dynamic& key = rawProps.items().begin()->first;
       return key.isString() && key.getString() == kPropsHandleKey;
+    }
+
+    /** Removes the view's own props from [rawProps], as the filter of a JSI object does. */
+    void eraseOwnProps(folly::dynamic& rawProps, const v2::views::ViewPropsCodec& codec) {
+      if (!rawProps.isObject()) {
+        return;
+      }
+      std::vector<std::string> own;
+      for (const auto& entry: rawProps.items()) {
+        if (entry.first.isString() && codec.isOwn(entry.first.getString())) {
+          own.push_back(entry.first.getString());
+        }
+      }
+      for (const std::string& key: own) {
+        rawProps.erase(key);
+      }
     }
   } // namespace
 
@@ -115,6 +136,11 @@ namespace expo::modules::v2::react::views {
           return codec.isOwn(key);
         }
       );
+      if (dynamicRawProps(rawProps) != nullptr) {
+        // `RawProps::toDynamic` filters the keys of a JSI object only; it hands a `folly::dynamic`
+        // over whole. The own props are in the staged object, so they don't travel to Java twice.
+        eraseOwnProps(newProps->rawProps, codec);
+      }
     }
     newProps->staged = std::move(newStaged);
 
@@ -134,20 +160,24 @@ namespace expo::modules::v2::react::views {
     const ExpoViewProps& sourceProps,
     const facebook::react::RawProps& rawProps
   ) const {
-    const auto jsiProps = jsiRawProps(rawProps);
-    if (!jsiProps) {
-      return {};
-    }
-
-    facebook::jsi::Runtime& rt = jsiProps->runtime;
     const int64_t base = sourceProps.staged ? sourceProps.staged->handle() : 0;
 
     try {
-      return flavor().codec->stage(rt, jsiProps->value.asObject(rt), base);
+      if (const auto jsiProps = jsiRawProps(rawProps)) {
+        facebook::jsi::Runtime& rt = jsiProps->runtime;
+        return flavor().codec->stage(rt, jsiProps->value.asObject(rt), base);
+      }
+
+      // `folly::dynamic`, as Reanimated, `setNativeProps` and animations build it: there is no JS
+      // runtime behind it, and this may be the UI thread, so the values are read as plain data.
+      if (const folly::dynamic* dynamicProps = dynamicRawProps(rawProps)) {
+        v2::views::TreePropsSource<FollyTreeAdapter> source(*dynamicProps);
+        return flavor().codec->stage(source, base);
+      }
     } catch (const std::exception& error) {
       logLine(std::string("Props of '") + flavor().name + "' were not staged: " + error.what());
-      return {};
     }
+    return {};
   }
 
   bool ExpoViewComponentDescriptor::setsBasePropName(const v2::views::PropMask& ownProps) const {

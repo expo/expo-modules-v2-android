@@ -26,6 +26,14 @@ object ViewPropsNatives {
     nativeStageForTesting(codecPointer, nativePointerOf(props), baseHandle)
 
   /**
+   * Test-only. As [stageForTesting], for props that have no JavaScript runtime behind them, as
+   * `RawProps` built from `folly::dynamic` do (Reanimated, `setNativeProps`, animations): the object
+   * is copied into plain data, and staged from that.
+   */
+  fun stageTreeForTesting(codecPointer: Long, props: JavaScriptValue, baseHandle: Long): Long =
+    nativeStageTreeForTesting(codecPointer, nativePointerOf(props), baseHandle)
+
+  /**
    * Test-only. Queues [handle] for release, as freeing the Fabric props that own it does. The next
    * [stageForTesting] releases it.
    */
@@ -39,6 +47,9 @@ object ViewPropsNatives {
 
   @JvmStatic
   private external fun nativeStageForTesting(codecPointer: Long, valuePointer: Long, baseHandle: Long): Long
+
+  @JvmStatic
+  private external fun nativeStageTreeForTesting(codecPointer: Long, valuePointer: Long, baseHandle: Long): Long
 
   @JvmStatic
   private external fun nativeReleaseForTesting(handle: Long)

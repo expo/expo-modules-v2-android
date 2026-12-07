@@ -16,6 +16,7 @@
 #include <expo-modules-v2/Config.h>
 #include <expo-modules-v2/descriptor/ViewPropSpec.h>
 #include <expo-modules-v2/jni/JViewPropsDecoder.h>
+#include <expo-modules-v2/views/PropsSource.h>
 
 namespace expo::modules::v2::views {
   /** A set of props, one bit for each prop index. Words past the view's own count stay zero. */
@@ -108,14 +109,24 @@ namespace expo::modules::v2::views {
       int64_t baseHandle
     ) const;
 
+    /**
+     * As the overload above, for props that come from a [PropsSource] with no JavaScript runtime:
+     * `folly::dynamic` raw props, which React Native builds on the UI thread for Reanimated and on
+     * any thread for `setNativeProps` and animations. The same semantics - partial updates, `null`
+     * resets, a failing prop fails alone - with the limits of the source: a prop that is not
+     * buffered, and every prop in the slow mode, fail and are logged.
+     */
+    [[nodiscard]] StageResult stage(PropsSource& props, int64_t baseHandle) const;
+
   private:
-    /** Stages the props of [present], in one call to `decode`, and returns the new handle or 0. */
-    int64_t stagePresent(
-      facebook::jsi::Runtime& rt,
-      const facebook::jsi::Object& props,
-      const PropMask& present,
-      int64_t baseHandle
-    ) const;
+    /**
+     * Stages the props of [present], in one call to `decode`, and returns the new handle or 0.
+     * [source] reads them: `load(index)` makes a prop current and returns false for null or
+     * undefined, then `boolean`, `number`, `encodeBuffered` and `encodeObject` read it. Defined in
+     * the .cpp, for the two sources it has.
+     */
+    template<typename Source>
+    int64_t stagePresent(Source& source, const PropMask& present, int64_t baseHandle) const;
 
     /** The names of [props_] as property names of one runtime. */
     struct RuntimeNames {

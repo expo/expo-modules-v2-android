@@ -69,9 +69,10 @@ namespace expo::modules::v2::react::views {
     const ExpoViewFlavor& flavor() const;
 
     /**
-     * Stages the view's own props that [rawProps] sets, on top of those of [sourceProps]. Returns an
-     * empty result, which keeps the props of [sourceProps], when [rawProps] has no JSI object (props
-     * from `folly::dynamic`) or staging fails.
+     * Stages the view's own props that [rawProps] sets, on top of those of [sourceProps], from a JSI
+     * object, or from `folly::dynamic` when React Native built the props without a runtime
+     * (Reanimated, `setNativeProps`, animations). Returns an empty result, which keeps the props of
+     * [sourceProps], when [rawProps] is empty or staging fails.
      */
     v2::views::ViewPropsCodec::StageResult stageOwnProps(
       const ExpoViewProps& sourceProps,
