@@ -175,7 +175,10 @@ namespace expo::modules::v2::react::views {
         return flavor().codec->stage(source, base);
       }
     } catch (const std::exception& error) {
-      logLine(std::string("Props of '") + flavor().name + "' were not staged: " + error.what());
+      // Once for each view type: a commit that fails here fails again in every frame of an animation.
+      if (!stagingFailureLogged_.exchange(true, std::memory_order_relaxed)) {
+        logLine(std::string("Props of '") + flavor().name + "' were not staged: " + error.what());
+      }
     }
     return {};
   }

@@ -55,9 +55,6 @@ namespace expo::modules::v2::views {
       }
     }
 
-    void logNotApplied(const std::string& name, const char* reason) {
-      logLine("View prop '" + name + "' was not applied: " + reason);
-    }
   } // namespace
 
   ViewPropsCodec::ViewPropsCodec(JNIEnv* env, jobject decoder)
@@ -74,6 +71,7 @@ namespace expo::modules::v2::views {
     indexes_.reserve(props_.size());
     wires_.reserve(props_.size());
     words_ = (props_.size() + 63) / 64;
+    logged_ = std::make_unique<std::atomic<uint64_t>[]>(words_);
     for (size_t i = 0; i < props_.size(); i++) {
       indexes_.emplace(props_[i].name, i);
       wires_.push_back(wireOf(props_[i].type));
@@ -94,6 +92,17 @@ namespace expo::modules::v2::views {
       });
     }
     env->DeleteLocalRef(decoderClass);
+  }
+
+  void ViewPropsCodec::logNotAppliedOnce(const size_t index, const char* reason) const {
+    const uint64_t bit = uint64_t{1} << (index % 64);
+    if ((logged_[index / 64].fetch_or(bit, std::memory_order_relaxed) & bit) != 0) {
+      return;
+    }
+    logLine(
+      "View prop '" + props_[index].name + "' was not applied: " + reason +
+      " (failures of this prop are logged once)"
+    );
   }
 
   std::optional<size_t> ViewPropsCodec::indexOf(std::string_view name) const {
@@ -349,7 +358,7 @@ namespace expo::modules::v2::views {
             throw;
           } catch (const std::exception& error) {
             setBit(failedProps, index);
-            logNotApplied(prop.name, error.what());
+            logNotAppliedOnce(index, error.what());
           }
         }
       }

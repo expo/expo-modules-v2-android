@@ -4,6 +4,7 @@
 #include <string_view>
 
 #include <expo-modules-v2/converter/encoders/TreeBufferEncode.h>
+#include <expo-modules-v2/converter/encoders/TreeJniEncode.h>
 #include <expo-modules-v2/utils/Throw.h>
 #include <expo-modules-v2/views/PropsSource.h>
 
@@ -12,8 +13,8 @@ namespace expo::modules::v2::views {
    * A props object that is a tree of plain data, such as a `folly::dynamic` object, read through an
    * `Adapter` (see `TreeBufferEncode.h`). Holds a reference: [props] must outlive the source.
    *
-   * It writes to the bridge buffer only. The slow mode, where every value is a JNI object, and the
-   * object wire are not supported: such a prop fails, and the codec logs it.
+   * Buffered props are written to the bridge buffer; the props that cross as JNI objects (primitive
+   * arrays, `Any`) are made by `encodeTreeToJni`. What a tree cannot make fails that prop alone.
    */
   template<typename A>
   class TreePropsSource final : public PropsSource {
@@ -47,12 +48,8 @@ namespace expo::modules::v2::views {
       }
     }
 
-    jobject encodeObject(JNIEnv*, const ExpectedType& type) override {
-      throwConversionError({
-        "A ",
-        type.kotlinType(),
-        " prop cannot be set from props without a JavaScript runtime, unless it rides the bridge buffer",
-      });
+    jobject encodeObject(JNIEnv* env, const ExpectedType& type) override {
+      return tree::encodeTreeToJni<A>(env, *current_, type);
     }
 
   private:

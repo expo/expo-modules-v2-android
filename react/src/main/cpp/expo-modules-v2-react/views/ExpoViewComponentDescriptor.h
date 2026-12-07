@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 
 #include <react/renderer/components/view/ConcreteViewShadowNode.h>
@@ -87,5 +88,8 @@ namespace expo::modules::v2::react::views {
      * must parse the base view props too.
      */
     v2::views::PropMask ownPropsThatAreBaseProps_{};
+
+    /** Whether staging that threw was logged already: once for each view type. */
+    mutable std::atomic<bool> stagingFailureLogged_{false};
   };
 } // namespace expo::modules::v2::react::views
