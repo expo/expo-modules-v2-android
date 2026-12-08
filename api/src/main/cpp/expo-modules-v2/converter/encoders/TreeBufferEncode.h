@@ -63,31 +63,9 @@ namespace expo::modules::v2::tree {
       throwConversionError({"Expected ", expected, ", got ", describe(got)});
     }
 
-    /**
-     * Writes [text] in the format of `writeJsiString`: an `i32` prefix, the count of ASCII bytes, or
-     * the negated count of UTF-16 units, then the payload. Invalid UTF-8 becomes U+FFFD.
-     */
-    inline void writeUtf8String(const std::string_view text, BinaryBuffer& out) {
-      bool ascii = true;
-      for (const char c: text) {
-        if (static_cast<unsigned char>(c) >= 0x80) {
-          ascii = false;
-          break;
-        }
-      }
-      if (ascii) {
-        out.write<int32_t>(static_cast<int32_t>(text.size()));
-        out.writeBytes(text.data(), text.size());
-        return;
-      }
-
-      const size_t prefixOffset = out.size();
-      out.write<int32_t>(0);
-      int32_t units = 0;
-      auto put = [&](const char16_t unit) {
-        out.write<char16_t>(unit);
-        units++;
-      };
+    /** Calls [put] with each UTF-16 unit of the UTF-8 [text]. Invalid UTF-8 becomes U+FFFD. */
+    template<typename F>
+    void forEachUtf16Unit(const std::string_view text, F&& put) {
       const auto* bytes = reinterpret_cast<const unsigned char*>(text.data());
       const size_t size = text.size();
       for (size_t i = 0; i < size;) {
@@ -136,6 +114,33 @@ namespace expo::modules::v2::tree {
           put(static_cast<char16_t>(code));
         }
       }
+    }
+
+    /**
+     * Writes [text] in the format of `writeJsiString`: an `i32` prefix, the count of ASCII bytes, or
+     * the negated count of UTF-16 units, then the payload. Invalid UTF-8 becomes U+FFFD.
+     */
+    inline void writeUtf8String(const std::string_view text, BinaryBuffer& out) {
+      bool ascii = true;
+      for (const char c: text) {
+        if (static_cast<unsigned char>(c) >= 0x80) {
+          ascii = false;
+          break;
+        }
+      }
+      if (ascii) {
+        out.write<int32_t>(static_cast<int32_t>(text.size()));
+        out.writeBytes(text.data(), text.size());
+        return;
+      }
+
+      const size_t prefixOffset = out.size();
+      out.write<int32_t>(0);
+      int32_t units = 0;
+      forEachUtf16Unit(text, [&](const char16_t unit) {
+        out.write<char16_t>(unit);
+        units++;
+      });
       out.writeAt<int32_t>(prefixOffset, -units);
     }
 

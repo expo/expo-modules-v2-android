@@ -1,6 +1,7 @@
 #pragma once
 
 #include <array>
+#include <atomic>
 #include <memory>
 #include <optional>
 #include <string>
@@ -142,7 +143,17 @@ namespace expo::modules::v2::views {
     /** The index of the prop named [name], read in place, without a `std::string` for short ASCII names. */
     std::optional<size_t> indexOf(facebook::jsi::Runtime& rt, const facebook::jsi::String& name) const;
 
+    /**
+     * Logs that the prop at [index] was not applied, the first time only: a prop that can't be
+     * applied (such as one the source can't stage) fails again in every commit, a frame for an
+     * animation. So the log is bounded to one line for each prop of each view type, whatever the
+     * reason; later failures of that prop, of any reason, are silent.
+     */
+    void logNotAppliedOnce(size_t index, const char* reason) const;
+
     std::vector<descriptor::ViewPropSpec> props_;
+    /** One bit for each prop whose failure was logged. */
+    mutable std::unique_ptr<std::atomic<uint64_t>[]> logged_;
     /** How each prop crosses, by prop index. */
     std::vector<Wire> wires_;
     /** How many words of a [PropMask] the view's props use. */
