@@ -62,15 +62,14 @@ abstract class ExpoNativeView<P : Any>(
   /**
    * As [mount], with own props that came as values: the Animated driver sends them straight to the
    * view, or merges them into the raw props after `cloneProps`, so they are newer than the props of
-   * [handle]. They are staged with [stager] on top of the props of [handle] when React sends it for the
-   * first time, else on top of the props the view has, and mounted in one update.
+   * [handle]. [stage] stages them on top of the props of the handle it gets (the props of [handle] when
+   * React sends it for the first time, else the props the view has) and returns the new handle, or 0
+   * when no prop changed. The result is mounted in one update.
    */
   internal fun mount(
     handle: Long,
     decoder: ViewPropsDecoder<P>,
-    names: Array<Any?>,
-    values: Array<Any?>,
-    stager: OwnPropsStager,
+    stage: (baseHandle: Long) -> Long,
   ) {
     val fromReact = handle != 0L && handle != reactHandle
     if (fromReact) {
@@ -82,7 +81,7 @@ abstract class ExpoNativeView<P : Any>(
     // a handle that this call owns.
     val baseHandle = if (base != null) ViewPropsStage.put(base) else 0L
     val staged = try {
-      stager.stage(baseHandle, names, values)
+      stage(baseHandle)
     } finally {
       if (baseHandle != 0L) {
         ViewPropsStage.release(baseHandle)

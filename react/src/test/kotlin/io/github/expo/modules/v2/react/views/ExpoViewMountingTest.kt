@@ -6,6 +6,7 @@ import com.facebook.react.bridge.BridgeReactContext
 import com.facebook.react.bridge.CatalystInstance
 import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.JavaOnlyMap
+import com.facebook.react.bridge.ReadableMap
 import com.facebook.react.fabric.mounting.SurfaceMountingManager
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsForTests
 import com.facebook.react.uimanager.ThemedReactContext
@@ -26,6 +27,7 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.RuntimeEnvironment
 import org.robolectric.annotation.Config
 import kotlin.test.assertEquals
+import kotlin.test.assertSame
 import kotlin.test.assertTrue
 
 private data class CardProps(val title: String = "Untitled", val radius: Double = 4.0)
@@ -66,15 +68,16 @@ private object Commits {
       else -> props.copy(radius = value as? Double ?: CardProps().radius)
     }
 
-  /** The values each staging got, in order. */
-  val staged = mutableListOf<List<Pair<Any?, Any?>>>()
+  /** The props map and the own prop names that each staging got, in order. */
+  val staged = mutableListOf<Pair<ReadableMap, List<String>>>()
 
-  /** Plays the part of `ViewPropsNatives.stageValues`, as the codec does it: 0 when nothing changed. */
-  val stager = OwnPropsStager { baseHandle, names, values ->
-    staged += names.zip(values)
+  /** Plays the part of the native codec, which reads [props] in place: 0 when nothing changed. */
+  val stager = OwnPropsStager { baseHandle, props, names ->
+    staged += props to names.toList()
+    val values = props.toHashMap()
     val base = ViewPropsStage.get(baseHandle) as CardProps? ?: CardProps()
     var result = base
-    names.forEachIndexed { i, name -> result = set(result, name as String, values[i]) }
+    names.forEach { name -> result = set(result, name, values[name]) }
     if (result == base) 0L else ViewPropsStage.put(result)
   }
 
@@ -282,19 +285,16 @@ class ExpoViewMountingTest {
   }
 
   @Test
-  fun `array and map values reach the stager as plain Java data`() {
+  fun `the stager gets the props map React Native delivered and the own prop names`() {
     create(JavaOnlyMap.of(key, encoded.commit(null, "title" to "Card")))
+    val update = JavaOnlyMap.of("opacity", 0.5, "title", JavaOnlyArray.of(1.0, "a"), "radius", JavaOnlyMap.of("x", 1.0))
 
-    surface.updateProps(
-      tag,
-      JavaOnlyMap.of("title", JavaOnlyArray.of(1.0, "a"), "radius", JavaOnlyMap.of("x", 1.0)),
-    )
+    surface.updateProps(tag, update)
 
-    val (title, radius) = encoded.staged.single()
-    assertEquals("title" to arrayListOf<Any?>(1.0, "a"), title)
-    assertTrue(title.second is java.util.ArrayList<*>)
-    assertEquals("radius" to hashMapOf<String, Any?>("x" to 1.0), radius)
-    assertTrue(radius.second is java.util.HashMap<*, *>)
+    // The map itself, not a copy: the native stager reads a `ReadableNativeMap` in place.
+    val (props, names) = encoded.staged.single()
+    assertSame(update, props)
+    assertEquals(listOf("title", "radius"), names)
   }
 
   @Test
