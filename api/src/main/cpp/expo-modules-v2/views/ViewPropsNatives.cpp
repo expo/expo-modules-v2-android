@@ -6,60 +6,14 @@
 #include <vector>
 
 #include <expo-modules-v2/jsi/JavaScriptValue.h>
+#include <expo-modules-v2/views/PlainTree.h>
 #include <expo-modules-v2/views/StagedViewProps.h>
 #include <expo-modules-v2/views/TreePropsSource.h>
 #include <expo-modules-v2/views/ViewPropsCodec.h>
+#include <kolibri/string_utils.h>
 
 namespace expo::modules::v2::views {
   namespace {
-    /**
-     * Test-only: plain data with the shape of a `folly::dynamic`, which `:api` does not link. What
-     * `nativeStageTreeForTesting` stages from, with no JS runtime in the way, as React Native's
-     * `RawProps` built from `folly::dynamic` does.
-     */
-    struct PlainValue {
-      tree::TreeKind kind = tree::TreeKind::NUL;
-      bool boolean = false;
-      double number = 0;
-      std::string string;
-      std::vector<PlainValue> items;
-      std::vector<std::pair<std::string, PlainValue>> entries;
-    };
-
-    struct PlainAdapter {
-      using Value = PlainValue;
-
-      static tree::TreeKind kind(const Value& value) { return value.kind; }
-
-      static bool asBool(const Value& value) { return value.boolean; }
-
-      static double asNumber(const Value& value) { return value.number; }
-
-      static std::string_view asString(const Value& value) { return value.string; }
-
-      static size_t size(const Value& value) {
-        return value.kind == tree::TreeKind::OBJECT ? value.entries.size() : value.items.size();
-      }
-
-      static const Value& at(const Value& array, const size_t index) { return array.items[index]; }
-
-      static const Value* find(const Value& object, const std::string_view key) {
-        for (const auto& [name, entry]: object.entries) {
-          if (name == key) {
-            return &entry;
-          }
-        }
-        return nullptr;
-      }
-
-      template<typename F>
-      static void forEachEntry(const Value& object, F&& visit) {
-        for (const auto& [name, entry]: object.entries) {
-          visit(std::string_view(name), entry);
-        }
-      }
-    };
-
     /** `undefined` and `null` are both null, as JSON has no `undefined`. */
     PlainValue plainValueOf(facebook::jsi::Runtime& rt, const facebook::jsi::Value& value) {
       PlainValue plain;
@@ -105,6 +59,28 @@ namespace expo::modules::v2::views {
         "nativeDestroyCodec",
         [](jlong pointer) {
           delete reinterpret_cast<ViewPropsCodec*>(pointer);
+        }
+      )
+      // Stages props that come as Java values, as React Native's Java layer delivers them: the
+      // C++ Animated driver's direct updates, and the values it merges into the raw props after
+      // `cloneProps`. Runs on the UI thread, with no JS runtime.
+      .method(
+        "nativeStageValues",
+        [](JNIEnv* env, jlong codecPointer, jobjectArray names, jobjectArray values, jlong baseHandle) -> jlong {
+          const auto* codec = reinterpret_cast<const ViewPropsCodec*>(codecPointer);
+          PlainValue props;
+          props.kind = tree::TreeKind::OBJECT;
+          const jsize count = env->GetArrayLength(names);
+          props.entries.reserve(static_cast<size_t>(count));
+          for (jsize i = 0; i < count; i++) {
+            const auto name = static_cast<jstring>(env->GetObjectArrayElement(names, i));
+            const jobject value = env->GetObjectArrayElement(values, i);
+            props.entries.emplace_back(kolibri::toStdString(env, name), plainValueOfJava(env, value));
+            env->DeleteLocalRef(value);
+            env->DeleteLocalRef(name);
+          }
+          TreePropsSource<PlainAdapter> source(props);
+          return codec->stage(source, baseHandle).handle;
         }
       )
       // Test-only: stages a props object as `cloneProps` does.

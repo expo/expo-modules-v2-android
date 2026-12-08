@@ -4,6 +4,7 @@ package io.github.expo.modules.v2.react.views
 
 import com.facebook.react.bridge.BridgeReactContext
 import com.facebook.react.bridge.CatalystInstance
+import com.facebook.react.bridge.JavaOnlyArray
 import com.facebook.react.bridge.JavaOnlyMap
 import com.facebook.react.fabric.mounting.SurfaceMountingManager
 import com.facebook.react.internal.featureflags.ReactNativeFeatureFlagsForTests
@@ -54,12 +55,27 @@ private object Commits {
   fun commit(previous: Double?, vararg props: Pair<String, Any?>): Double {
     var result = previous?.let { ViewPropsStage.get(it.toLong()) as CardProps } ?: CardProps()
     for ((name, value) in props) {
-      result = when (name) {
-        "title" -> result.copy(title = value as String? ?: CardProps().title)
-        else -> result.copy(radius = value as Double? ?: CardProps().radius)
-      }
+      result = set(result, name, value)
     }
     return ViewPropsStage.put(result).toDouble()
+  }
+
+  private fun set(props: CardProps, name: String, value: Any?) =
+    when (name) {
+      "title" -> props.copy(title = value as? String ?: CardProps().title)
+      else -> props.copy(radius = value as? Double ?: CardProps().radius)
+    }
+
+  /** The values each staging got, in order. */
+  val staged = mutableListOf<List<Pair<Any?, Any?>>>()
+
+  /** Plays the part of `ViewPropsNatives.stageValues`, as the codec does it: 0 when nothing changed. */
+  val stager = OwnPropsStager { baseHandle, names, values ->
+    staged += names.zip(values)
+    val base = ViewPropsStage.get(baseHandle) as CardProps? ?: CardProps()
+    var result = base
+    names.forEachIndexed { i, name -> result = set(result, name as String, values[i]) }
+    if (result == base) 0L else ViewPropsStage.put(result)
   }
 
   /** Fabric freed the props that owned [handle]. */
@@ -98,7 +114,8 @@ class ExpoViewMountingTest {
       initializeWithInstance(mockCatalystInstance())
     }
     val themedContext = ThemedReactContext(reactContext, reactContext, null, surfaceId)
-    val manager = ExpoViewManager(ExpoViewDefinition(name, CardPropsDecoder, ::CardView))
+    Commits.staged.clear()
+    val manager = ExpoViewManager(ExpoViewDefinition(name, CardPropsDecoder, ::CardView), Commits.stager)
     surface = MountingHarness.startSurface(manager, themedContext, surfaceId)
   }
 
@@ -191,17 +208,93 @@ class ExpoViewMountingTest {
     val first = encoded.commit(null, "title" to "Card")
     create(JavaOnlyMap.of(key, first))
 
-    // `cloneProps` staged the own props from the `folly::dynamic` and keeps the handle in the raw
-    // props, with the base view props. Whatever own prop value is left in the map (an animation that
-    // merges raw props after `cloneProps`) is ignored: the staged props are the source of truth.
-    surface.updateProps(
-      tag,
-      JavaOnlyMap.of("opacity", 0.5, "title", "from the map", key, encoded.commit(first, "radius" to 8.0)),
-    )
+    // `cloneProps` staged the own props from the `folly::dynamic`, and keeps only their handle in the
+    // raw props, with the base view props.
+    surface.updateProps(tag, JavaOnlyMap.of("opacity", 0.5, key, encoded.commit(first, "radius" to 8.0)))
 
     assertEquals(listOf("radius"), view().diffs.last().changedNames)
     assertEquals(CardProps(title = "Card", radius = 8.0), view().props)
     assertEquals(0.5f, view().alpha)
+    assertTrue(encoded.staged.isEmpty())
+  }
+
+  @Test
+  fun `the Animated driver's direct update of an own prop is staged on the view's props`() {
+    create(JavaOnlyMap.of(key, encoded.commit(null, "title" to "Card")))
+    val kept = ViewPropsStage.size
+
+    // `synchronouslyUpdateViewOnUIThread`: the animated values alone, no handle.
+    surface.updateProps(tag, JavaOnlyMap.of("radius", 8.0, "opacity", 0.5))
+    surface.updateProps(tag, JavaOnlyMap.of("radius", 9.0))
+
+    assertEquals(listOf(listOf("radius"), listOf("radius")), view().diffs.drop(1).map { it.changedNames })
+    assertEquals(CardProps(title = "Card", radius = 9.0), view().props)
+    assertEquals(0.5f, view().alpha)
+    // The staged handles, and the ones the stagings were built on, are released.
+    assertEquals(kept, ViewPropsStage.size)
+  }
+
+  @Test
+  fun `own prop values merged into the raw props after cloneProps win over the handle`() {
+    val first = encoded.commit(null, "title" to "Card")
+    create(JavaOnlyMap.of(key, first))
+
+    // The C++ Animated driver replaces the raw props of an update with those of the commit and the
+    // animated values: the handle is React's, and the values are newer.
+    surface.updateProps(tag, JavaOnlyMap.of(key, first, "radius", 8.0))
+
+    assertEquals(listOf("radius"), view().diffs.last().changedNames)
+    assertEquals(CardProps(title = "Card", radius = 8.0), view().props)
+  }
+
+  @Test
+  fun `a new handle and animated values mount in one update`() {
+    val first = encoded.commit(null, "title" to "Card")
+    create(JavaOnlyMap.of(key, first))
+
+    surface.updateProps(tag, JavaOnlyMap.of(key, encoded.commit(first, "title" to "New card"), "radius", 8.0))
+
+    assertEquals(2, view().diffs.size)
+    assertEquals(listOf("title", "radius"), view().diffs.last().changedNames)
+    assertEquals(CardProps(title = "New card", radius = 8.0), view().props)
+  }
+
+  @Test
+  fun `a commit that sends React's handle again keeps the animated values`() {
+    val first = encoded.commit(null, "title" to "Card")
+    create(JavaOnlyMap.of(key, first))
+    surface.updateProps(tag, JavaOnlyMap.of("radius", 8.0))
+
+    // A commit that changes only base view props sends the handle the view got from React.
+    surface.updateProps(tag, JavaOnlyMap.of("opacity", 0.5, key, first))
+
+    assertEquals(2, view().diffs.size)
+    assertEquals(CardProps(title = "Card", radius = 8.0), view().props)
+  }
+
+  @Test
+  fun `an animated value equal to the view's mounts nothing`() {
+    create(JavaOnlyMap.of(key, encoded.commit(null, "radius" to 8.0)))
+
+    surface.updateProps(tag, JavaOnlyMap.of("radius", 8.0))
+
+    assertEquals(1, view().diffs.size)
+  }
+
+  @Test
+  fun `array and map values reach the stager as plain Java data`() {
+    create(JavaOnlyMap.of(key, encoded.commit(null, "title" to "Card")))
+
+    surface.updateProps(
+      tag,
+      JavaOnlyMap.of("title", JavaOnlyArray.of(1.0, "a"), "radius", JavaOnlyMap.of("x", 1.0)),
+    )
+
+    val (title, radius) = encoded.staged.single()
+    assertEquals("title" to arrayListOf<Any?>(1.0, "a"), title)
+    assertTrue(title.second is java.util.ArrayList<*>)
+    assertEquals("radius" to hashMapOf<String, Any?>("x" to 1.0), radius)
+    assertTrue(radius.second is java.util.HashMap<*, *>)
   }
 
   @Test

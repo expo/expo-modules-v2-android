@@ -19,6 +19,15 @@ object ViewPropsNatives {
   fun destroyCodec(pointer: Long) = nativeDestroyCodec(pointer)
 
   /**
+   * Stages the props [names] and [values] (as `ReadableMap.toHashMap()` gives them: null, `Boolean`,
+   * `Double`, `String`, `List`, `Map`) on top of the props of [baseHandle], with no JavaScript
+   * runtime, on any thread. Returns the new handle, which the caller owns, or 0 when no prop of the
+   * view changed or staging failed. A prop that fails fails alone and is logged.
+   */
+  fun stageValues(codecPointer: Long, names: Array<Any?>, values: Array<Any?>, baseHandle: Long): Long =
+    nativeStageValues(codecPointer, names, values, baseHandle)
+
+  /**
    * Test-only. Stages the props object [props] holds on top of the props of [baseHandle], as
    * `cloneProps` does, and returns the new handle, or 0 when no prop of the view changed.
    */
@@ -44,6 +53,14 @@ object ViewPropsNatives {
 
   @JvmStatic
   private external fun nativeDestroyCodec(pointer: Long)
+
+  @JvmStatic
+  private external fun nativeStageValues(
+    codecPointer: Long,
+    names: Array<Any?>,
+    values: Array<Any?>,
+    baseHandle: Long
+  ): Long
 
   @JvmStatic
   private external fun nativeStageForTesting(codecPointer: Long, valuePointer: Long, baseHandle: Long): Long

@@ -20,12 +20,13 @@ namespace expo::modules::v2::react::views {
     std::mutex flavorsMutex;
     std::unordered_map<std::string, std::shared_ptr<const ExpoViewFlavor>> flavors;
 
-    void registerView(JNIEnv* env, const jstring jname, jobject decoder) {
+    /** Returns the view type's codec, which lives as long as the process. */
+    const v2::views::ViewPropsCodec* registerView(JNIEnv* env, const jstring jname, jobject decoder) {
       std::string name = kolibri::toStdString(env, jname);
 
       std::lock_guard lock(flavorsMutex);
-      if (flavors.contains(name)) {
-        return;
+      if (const auto existing = flavors.find(name); existing != flavors.end()) {
+        return existing->second->codec.get();
       }
 
       auto flavor = ExpoViewFlavor::makeExpoViewFlavor(
@@ -33,11 +34,13 @@ namespace expo::modules::v2::react::views {
         std::make_shared<const v2::views::ViewPropsCodec>(env, decoder)
       );
       flavors.emplace(std::move(name), flavor);
+      const v2::views::ViewPropsCodec* codec = flavor->codec.get();
 
       facebook::react::CoreComponentsRegistry::sharedProviderRegistry()
         ->add(
           ExpoViewComponentDescriptor::provider(flavor)
         );
+      return codec;
     }
   } // namespace
 
@@ -45,8 +48,8 @@ namespace expo::modules::v2::react::views {
     JavaClass::registerNatives(env)
       .method(
         "nativeRegister",
-        [](JNIEnv* env, jstring name, jobject decoder) {
-          registerView(env, name, decoder);
+        [](JNIEnv* env, jstring name, jobject decoder) -> jlong {
+          return reinterpret_cast<jlong>(registerView(env, name, decoder));
         }
       )
       .commit();

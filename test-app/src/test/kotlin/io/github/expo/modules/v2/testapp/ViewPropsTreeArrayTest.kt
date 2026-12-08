@@ -121,6 +121,17 @@ class ViewPropsTreeArrayTest {
       if (it != 0L) handles += it
     }
 
+  /** Stages props as React Native's Java layer holds them (`ReadableMap.toHashMap()`), as the Animated driver sends them. */
+  private fun commitJava(vararg props: Pair<String, Any?>, previous: Long = 0): Long =
+    ViewPropsNatives.stageValues(
+      codec,
+      Array<Any?>(props.size) { props[it].first },
+      Array<Any?>(props.size) { props[it].second },
+      previous,
+    ).also {
+      if (it != 0L) handles += it
+    }
+
   private fun mount(handle: Long, mounted: MountedViewProps<ArrayProps>? = null) =
     ArrayPropsDecoder.mount(handle, mounted)
 
@@ -205,5 +216,57 @@ class ViewPropsTreeArrayTest {
     repeat(20) { commit("{ colors: ['x'] }", handle).also { if (it != 0L) handle = it } }
 
     assertEquals("A", mount(handle)!!.newProps.title)
+  }
+
+  @Test
+  fun `Java values stage as the JS path makes them`() {
+    val fromJava = mount(
+      commitJava(
+        "title" to "Ünï ž😀",
+        "width" to 3.0,
+        "colors" to arrayListOf(-65536.0, 255.0),
+        "locations" to arrayListOf(0.0, 0.5, 1.0),
+        "longs" to arrayListOf(1.0, 2.0),
+        "doubles" to arrayListOf(0.25, -1.0),
+        "flags" to arrayListOf(true, false),
+        "anything" to hashMapOf("a" to arrayListOf(1.0, "two", true, null), "b" to hashMapOf("c" to "ž😀")),
+      ),
+    )!!.newProps
+    val fromJs = mount(
+      commitJsi(
+        "{ title: 'Ünï ž😀', width: 3, colors: [-65536, 255], locations: [0, 0.5, 1], longs: [1, 2], " +
+          "doubles: [0.25, -1], flags: [true, false], anything: { a: [1, 'two', true, null], b: { c: 'ž😀' } } }",
+      ),
+    )!!.newProps
+
+    assertEquals(fromJs.snapshot(), fromJava.snapshot())
+  }
+
+  @Test
+  fun `an animated Java value keeps the other props, and null resets`() {
+    val first = commit("{ title: 'Gradient', colors: [1, 2], locations: [0, 1] }")
+    val mounted = mount(first)!!.new
+
+    val diff = mount(commitJava("locations" to arrayListOf(0.25, 0.75), "colors" to null, previous = first), mounted)!!
+
+    assertEquals(listOf("colors", "locations"), diff.changedNames)
+    assertEquals(listOf(0.25f, 0.75f), diff.newProps.locations!!.toList())
+    assertNull(diff.newProps.colors)
+    assertEquals("Gradient", diff.newProps.title)
+  }
+
+  @Test
+  fun `boxed Java numbers other than Double are numbers`() {
+    val props = mount(commitJava("width" to 7, "locations" to arrayListOf(1, 2L, 0.5f)))!!.newProps
+
+    assertEquals(7.0, props.width)
+    assertEquals(listOf(1f, 2f, 0.5f), props.locations!!.toList())
+  }
+
+  @Test
+  fun `a Java value equal to the props it is staged on changes nothing`() {
+    val first = commit("{ width: 2 }")
+
+    assertEquals(0L, commitJava("width" to 2.0, previous = first))
   }
 }
