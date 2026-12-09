@@ -84,7 +84,7 @@ object ExpoTypes {
 
   // region Shared objects
 
-  private val sharedClasses = TypeTable<SharedClass>()
+  private val sharedClasses = NumberedTypeTable<SharedClass>()
 
   /**
    * The id of [sharedClass], looked up and given one now if this is the first time. The class is
@@ -166,7 +166,7 @@ object ExpoTypes {
 
   // region Records
 
-  private val records = TypeTable<RecordType<*>>()
+  private val records = NumberedTypeTable<RecordType<*>>()
 
   /**
    * The type of the record class [clazz], or `null` when the class is not a record any index has.
