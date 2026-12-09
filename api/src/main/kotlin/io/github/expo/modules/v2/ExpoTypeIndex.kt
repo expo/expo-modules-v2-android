@@ -51,7 +51,8 @@ abstract class ExpoTypeIndex {
       return EntriesExpoTypeIndex(byName)
     }
 
-    private fun describedClass(entry: Any): Class<*> = when (entry) {
+    /** The class [entry] describes. Only an index's kinds of entry describe one. */
+    internal fun describedClass(entry: Any): Class<*> = when (entry) {
       is SharedObjectDefinition -> entry.sharedClass
       is RecordCodec<*> -> entry.recordClass
       is UnionCodec<*> -> entry.unionClass

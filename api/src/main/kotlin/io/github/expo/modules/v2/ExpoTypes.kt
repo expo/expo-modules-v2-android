@@ -4,8 +4,6 @@ import io.github.expo.kolibri.CalledFromNative
 import io.github.expo.kolibri.binary.BinaryBuffer
 import io.github.expo.modules.v2.binary.ModuleDescriptorEncoder
 import io.github.expo.modules.v2.binary.newSharedView
-import io.github.expo.modules.v2.cache.Cache
-import io.github.expo.modules.v2.cache.MultiKeyCache
 import io.github.expo.modules.v2.jni.jniDescriptor
 import io.github.expo.modules.v2.jsi.JavaScriptRuntime
 import io.github.expo.modules.v2.records.Record
@@ -15,8 +13,10 @@ import io.github.expo.modules.v2.records.RecordType
 import io.github.expo.modules.v2.records.SchemaId
 import io.github.expo.modules.v2.sharedobjects.SharedClass
 import io.github.expo.modules.v2.sharedobjects.SharedClassId
+import io.github.expo.modules.v2.sharedobjects.SharedObjectDefinition
 import io.github.expo.modules.v2.sharedobjects.sharedObjectDefinition
 import io.github.expo.modules.v2.unions.Union
+import io.github.expo.modules.v2.unions.UnionCodec
 import io.github.expo.modules.v2.unions.UnionType
 import io.github.expo.modules.v2.views.GeneratedViewPropsDecoder
 import java.nio.BufferOverflowException
@@ -58,22 +58,17 @@ object ExpoTypes {
   }
 
   /**
-   * The one entry the registered indexes have for [type]. Every index is asked - once per class, the
+   * The one [T] the registered indexes have for [type]. Every index is asked - once per class, the
    * answer is kept - so two that describe the class differently fail here instead of the order they
    * were registered in deciding.
    */
-  private inline fun <T : Any> find(
-    type: Class<*>,
-    kind: String,
-    find: (ExpoTypeIndex, String) -> T?,
-    describedClass: (T) -> Class<*>,
-  ): T? {
+  private inline fun <reified T : Any> find(type: Class<*>): T? {
     var match: T? = null
     for (index in indexes) {
       // A class of the same name from another class loader is a different class.
-      val entry = find(index, type.name)?.takeIf { describedClass(it) == type } ?: continue
+      val entry = (index.find(type.name) as? T)?.takeIf { ExpoTypeIndex.describedClass(it) == type } ?: continue
       require(match == null || match === entry) {
-        "${type.name} has two different $kind in the registered type indexes: $match and $entry"
+        "${type.name} has two different ${T::class.simpleName}s in the registered type indexes: $match and $entry"
       }
       match = entry
     }
@@ -89,35 +84,28 @@ object ExpoTypes {
 
   // region Shared objects
 
-  private val sharedClasses = MultiKeyCache<Class<*>, SharedClassId, SharedClass>()
-
-  /** The id of [sharedClass], which is looked up and given one now if this is the first time. */
-  internal fun sharedClassIdOf(sharedClass: Class<out SharedObject>): SharedClassId = resolveSharedClass(sharedClass).id
-
-  /** The shared class [sharedClass] if it has been needed already, without looking it up. */
-  internal fun sharedClassOrNull(sharedClass: Class<out SharedObject>): SharedClass? = sharedClasses.get(sharedClass)
+  private val sharedClasses = TypeTable<SharedClass>()
 
   /**
-   * The shared class [sharedClass], looked up now if need be. It gets its id then and is described only
-   * when JavaScript first needs it, so classes may name each other - or themselves - in any order.
+   * The id of [sharedClass], looked up and given one now if this is the first time. The class is
+   * described only when JavaScript first needs it, so classes may name each other - or themselves -
+   * in any order.
    */
-  private fun resolveSharedClass(sharedClass: Class<out SharedObject>): SharedClass {
-    sharedClassOrNull(sharedClass)?.let { return it }
-    val definition = find(sharedClass, "shared object definitions", ExpoTypeIndex::sharedObjectDefinitionOf) {
-      it.sharedClass
-    } ?: throw IllegalArgumentException(
+  internal fun sharedClassIdOf(sharedClass: Class<out SharedObject>): SharedClassId {
+    sharedClasses[sharedClass]?.let { return it.id }
+    val definition = find<SharedObjectDefinition>(sharedClass) ?: throw IllegalArgumentException(
       "${sharedClass.name} is not a registered shared object class, and no registered index has it. " +
         REGISTER_HINT,
     )
-    return synchronized(sharedClasses) {
-      sharedClassOrNull(sharedClass)
-        ?: SharedClass(SharedClassId.next(), definition).also { sharedClasses.put(sharedClass, it.id, it) }
-    }
+    return sharedClasses.getOrAdd(sharedClass) { id -> SharedClass(SharedClassId(id), definition) }.id
   }
+
+  /** The shared class [sharedClass] if it has been needed already, without looking it up. */
+  internal fun sharedClassOrNull(sharedClass: Class<out SharedObject>): SharedClass? = sharedClasses[sharedClass]
 
   @JvmStatic
   @CalledFromNative(by = "expo-modules-v2/jni/JExpoTypes.h")
-  private fun sharedClassOf(classId: Int): Class<*>? = sharedClasses.get(SharedClassId(classId))?.sharedClass
+  private fun sharedClassOf(classId: Int): Class<*>? = sharedClasses[classId]?.sharedClass
 
   @JvmStatic
   @CalledFromNative(by = "expo-modules-v2/jni/JExpoTypes.h")
@@ -154,7 +142,7 @@ object ExpoTypes {
   @JvmStatic
   @CalledFromNative(by = "expo-modules-v2/jni/JExpoTypes.h")
   private fun encodeClass(classId: Int): String? {
-    val sharedClass = sharedClasses.get(SharedClassId(classId)) ?: return null
+    val sharedClass = sharedClasses[classId] ?: return null
 
     try {
       ModuleDescriptorEncoder.encodeSharedClass(
@@ -178,11 +166,7 @@ object ExpoTypes {
 
   // region Records
 
-  private val recordsByClass = Cache<Class<*>, RecordType<*>>()
-  private val recordsById = Cache<SchemaId, RecordType<*>>()
-
-  /** Guarded by [recordsByClass]. */
-  private var nextSchemaId = SchemaId(1)
+  private val records = TypeTable<RecordType<*>>()
 
   /**
    * The type of the record class [clazz], or `null` when the class is not a record any index has.
@@ -191,43 +175,33 @@ object ExpoTypes {
    * The [Record] guard is what keeps the name lookup off the hot path.
    * [io.github.expo.modules.v2.types.DynamicTypes.kindOf] classifies every object crossing an `ANY` slot and
    * falls through to here for anything it does not recognise - a lambda, a `Set`, any user class -
-   * and none of those can be a record. ([dynamicRecordToMap] never reaches the lookup at all: it runs
-   * only after `kindOf` already answered `RECORD`, so the class is known by then.)
+   * and none of those can be a record.
    */
   internal fun recordTypeOf(clazz: Class<*>): RecordType<*>? {
-    recordsByClass.get(clazz)?.let { return it }
+    records[clazz]?.let { return it }
     if (!Record::class.java.isAssignableFrom(clazz)) {
       return null
     }
-    val codec = find(clazz, "record codecs", ExpoTypeIndex::recordCodecOf) { it.recordClass } ?: return null
-    return recordTypeOf(codec)
+    return find<RecordCodec<*>>(clazz)?.let { recordTypeOf(it) }
   }
 
   /**
    * The type of [codec], given a schema id now if this is its first use - how a codec
    * `codecFor<T>()` handed out arrives. One for a class that already has a different codec is rejected.
    */
-  internal fun <T : Record> recordTypeOf(codec: RecordCodec<T>): RecordType<T> =
-    existingRecordTypeOf(codec) ?: synchronized(recordsByClass) {
-      existingRecordTypeOf(codec) ?: RecordType(nextSchemaId++, codec).also { type ->
-        recordsByClass.put(codec.recordClass, type)
-        recordsById.put(type.schemaId, type)
-      }
-    }
-
-  internal fun recordTypeOf(schemaId: SchemaId): RecordType<*> =
-    recordsById.get(schemaId) ?: throw IllegalStateException(
-      "Unknown external schema id $schemaId - no record class has been given it",
-    )
-
-  private fun <T : Record> existingRecordTypeOf(codec: RecordCodec<T>): RecordType<T>? {
-    val existing = recordsByClass.get(codec.recordClass) ?: return null
-    require(existing.codec === codec) {
+  @Suppress("UNCHECKED_CAST")
+  internal fun <T : Record> recordTypeOf(codec: RecordCodec<T>): RecordType<T> {
+    val type = records.getOrAdd(codec.recordClass) { id -> RecordType(SchemaId(id), codec) }
+    require(type.codec === codec) {
       "Class ${codec.recordClass.name} is already registered with a different RecordCodec"
     }
-    @Suppress("UNCHECKED_CAST")
-    return existing as RecordType<T>
+    return type as RecordType<T>
   }
+
+  internal fun recordTypeOf(schemaId: SchemaId): RecordType<*> =
+    records[schemaId.value] ?: throw IllegalStateException(
+      "Unknown external schema id $schemaId - no record class has been given it",
+    )
 
   /** The schema id of the record class [clazz], whose codec is looked up in the indexes first if it must be. */
   fun schemaIdOf(clazz: Class<*>): Int =
@@ -249,7 +223,7 @@ object ExpoTypes {
 
   // region Unions
 
-  private val unions = Cache<Class<*>, UnionType<*>>()
+  private val unions = TypeTable<UnionType<*>>()
 
   /**
    * The type of the union class [clazz], or `null` when the class is not a union any index has. The
@@ -257,30 +231,23 @@ object ExpoTypes {
    * spell out its variants wherever it is used.
    */
   internal fun unionTypeOf(clazz: Class<*>): UnionType<*>? {
-    unions.get(clazz)?.let { return it }
+    unions[clazz]?.let { return it }
     if (!Union::class.java.isAssignableFrom(clazz)) {
       return null
     }
-    val codec = find(clazz, "union codecs", ExpoTypeIndex::unionCodecOf) { it.unionClass } ?: return null
-    return synchronized(unions) {
-      unions.get(clazz) ?: UnionType(codec).also { unions.put(clazz, it) }
-    }
+    return find<UnionCodec<*>>(clazz)?.let { codec -> unions.getOrAdd(clazz) { UnionType(codec) } }
   }
 
   // endregion
 
   // region View props
 
-  private val viewPropsDecoders = Cache<Class<*>, GeneratedViewPropsDecoder<*>>()
+  private val viewPropsDecoders = TypeTable<GeneratedViewPropsDecoder<*>>()
 
   /** The decoder of the `@ViewProps` class [propsClass], or `null` when no index has one. */
-  internal fun viewPropsDecoderOf(propsClass: Class<*>): GeneratedViewPropsDecoder<*>? {
-    viewPropsDecoders.get(propsClass)?.let { return it }
-    val decoder = find(propsClass, "view props decoders", ExpoTypeIndex::viewPropsDecoderOf) { it.propsClass }
-      ?: return null
-    viewPropsDecoders.put(propsClass, decoder)
-    return decoder
-  }
+  internal fun viewPropsDecoderOf(propsClass: Class<*>): GeneratedViewPropsDecoder<*>? =
+    viewPropsDecoders[propsClass] ?: find<GeneratedViewPropsDecoder<*>>(propsClass)
+      ?.let { decoder -> viewPropsDecoders.getOrAdd(propsClass) { decoder } }
 
   // endregion
 }
