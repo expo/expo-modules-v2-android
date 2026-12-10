@@ -1,5 +1,6 @@
 #pragma once
 
+#include <atomic>
 #include <memory>
 
 #include <react/renderer/components/view/ConcreteViewShadowNode.h>
@@ -69,9 +70,10 @@ namespace expo::modules::v2::react::views {
     const ExpoViewFlavor& flavor() const;
 
     /**
-     * Stages the view's own props that [rawProps] sets, on top of those of [sourceProps]. Returns an
-     * empty result, which keeps the props of [sourceProps], when [rawProps] has no JSI object (props
-     * from `folly::dynamic`) or staging fails.
+     * Stages the view's own props that [rawProps] sets, on top of those of [sourceProps], from a JSI
+     * object, or from `folly::dynamic` when React Native built the props without a runtime
+     * (Reanimated, `setNativeProps`, animations). Returns an empty result, which keeps the props of
+     * [sourceProps], when [rawProps] is empty or staging fails.
      */
     v2::views::ViewPropsCodec::StageResult stageOwnProps(
       const ExpoViewProps& sourceProps,
@@ -86,5 +88,8 @@ namespace expo::modules::v2::react::views {
      * must parse the base view props too.
      */
     v2::views::PropMask ownPropsThatAreBaseProps_{};
+
+    /** Whether staging that threw was logged already: once for each view type. */
+    mutable std::atomic<bool> stagingFailureLogged_{false};
   };
 } // namespace expo::modules::v2::react::views
