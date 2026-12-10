@@ -203,6 +203,14 @@ namespace expo::modules::v2 {
       }
 
       const kolibri::binary::BinaryBuffer::Claim claim;
+      if (!claim) [[unlikely]] {
+        // Called from JavaScript that runs while another call encodes its arguments into the
+        // buffer, such as a getter of one of them: the result was written over them.
+        throwJSError(call.rt, {
+          "A native function returned its result through the bridge buffer while another native "
+          "call was reading its arguments from it",
+        });
+      }
       kolibri::binary::Reader reader{
         .position = claim.buffer().data(),
         .end = claim.buffer().data() + static_cast<size_t>(written)
@@ -221,25 +229,28 @@ namespace expo::modules::v2 {
       const facebook::jsi::Value* args,
       jvalue* values
     ) {
-      const auto overflowSlots = JTrampoline::prepareOverflowArguments(env);
-
       // Payload values land in the overflow slots CONSECUTIVELY, in the order they would have been
       // written to the buffer - not at their declared argument index. That is what lets the Kotlin
       // cursor read them incrementally, so a trampoline body reads its payload the same way whether
       // it arrived in the buffer or in these slots.
+      //
+      // The slots are one array per thread, so they are taken only once every argument is encoded:
+      // encoding runs JavaScript (a getter of an argument), which can make a call that overflows too.
+      std::array<jobject, config::kMaxFunctionArgs> payload{};
       size_t slot = 0;
-      size_t payloadSlot = 0;
+      size_t payloadCount = 0;
       for (size_t i = 0; i < spec.argTypes.size(); i++) {
         const ExpectedType& type = spec.argTypes[i];
         if (type.usesBuffer()) {
-          overflowSlots->setElement(
-            env,
-            static_cast<jsize>(payloadSlot++),
-            encodeToJni(env, rt, args[i], type)
-          );
+          payload[payloadCount++] = encodeToJni(env, rt, args[i], type);
         } else {
           values[slot++] = encodeToJniValue(env, rt, args[i], type);
         }
+      }
+
+      const auto overflowSlots = JTrampoline::prepareOverflowArguments(env);
+      for (size_t i = 0; i < payloadCount; i++) {
+        overflowSlots->setElement(env, static_cast<jsize>(i), payload[i]);
       }
       values[slot].i = JTrampoline::kOverflowArgumentsSentinel;
       return slot + 1;
@@ -302,6 +313,11 @@ namespace expo::modules::v2 {
       // The claim ends with this function, not with the call: the payload stays in the buffer for
       // the callee to read, but nothing else may write it until the callee has done so.
       const kolibri::binary::BinaryBuffer::Claim bufferClaim;
+      if (!bufferClaim) [[unlikely]] {
+        // Another call is encoding its arguments into the buffer - this one comes from JavaScript
+        // it runs, such as a getter of one of them. Cross the way a payload that doesn't fit does.
+        throw kolibri::binary::BufferOverflow{};
+      }
       auto& out = bufferClaim.buffer();
       out.clear();
 
