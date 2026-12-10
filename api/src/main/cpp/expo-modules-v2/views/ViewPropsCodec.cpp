@@ -1,4 +1,5 @@
 #include <expo-modules-v2/views/ViewPropsCodec.h>
+#include <expo-modules-v2/views/ViewPropsBatch.h>
 
 #include <array>
 #include <atomic>
@@ -155,7 +156,8 @@ namespace expo::modules::v2::views {
   ViewPropsCodec::StageResult ViewPropsCodec::stage(
     facebook::jsi::Runtime& rt,
     const facebook::jsi::Object& props,
-    const int64_t baseHandle
+    const int64_t baseHandle,
+    const StageOptions& options
   ) const {
     const facebook::jsi::Array names = props.getPropertyNames(rt);
     const size_t nameCount = names.size(rt);
@@ -175,19 +177,152 @@ namespace expo::modules::v2::views {
     if (!anyPresent) {
       return result;
     }
-    result.handle = stagePresent(rt, props, result.ownProps, baseHandle);
+    // By the cached property names: a property read by a `jsi::String` looks the name up first.
+    const std::shared_ptr<const RuntimeNames> ids = namesIn(rt);
+    facebook::jsi::Value current;
+    const ValueOf valueOf = [&](const size_t index) -> const facebook::jsi::Value& {
+      current = props.getProperty(rt, ids->ids[index]);
+      return current;
+    };
+    result.handle = options.batch ? stageDeferred(rt, result.ownProps, valueOf, baseHandle) : kNotDeferred;
+    if (result.handle == kNotDeferred) {
+      result.handle = stagePresent(rt, result.ownProps, valueOf, baseHandle);
+    }
     return result;
+  }
+
+  ViewPropsCodec::StageResult ViewPropsCodec::stage(
+    facebook::jsi::Runtime& rt,
+    const facebook::jsi::Object& props,
+    const int64_t baseHandle
+  ) const {
+    return stage(rt, props, baseHandle, StageOptions{});
+  }
+
+  int64_t ViewPropsCodec::stageDeferred(
+    facebook::jsi::Runtime& rt,
+    const PropMask& present,
+    const ValueOf& valueOf,
+    const int64_t baseHandle
+  ) const {
+    JNIEnv* env = kolibri::getEnv();
+    int32_t id = batchId_.load(std::memory_order_relaxed);
+    if (id == -2) {
+      id = ViewPropsBatch::registerDecoder(env, decoder_.get());
+      batchId_.store(id, std::memory_order_relaxed);
+    }
+    if (id < 0) {
+      return kNotDeferred;
+    }
+    ViewPropsBatch& batch = ViewPropsBatch::current();
+    // Before the claim: reserving more handles calls into Kotlin.
+    const int64_t target = batch.takeHandle(env);
+    if (target == 0) {
+      return kNotDeferred;
+    }
+
+    const kolibri::binary::BinaryBuffer::Claim claim;
+    if (!claim) {
+      return kNotDeferred;
+    }
+    kolibri::binary::BinaryBuffer& out = claim.buffer();
+    out.clear();
+    PropMask setProps{};
+    PropMask resetProps{};
+    try {
+      for (size_t w = 0; w < 2 * words_; w++) {
+        out.write<uint64_t>(0);
+      }
+      for (size_t w = 0; w < words_; w++) {
+        for (uint64_t pending = present[w]; pending != 0; pending &= pending - 1) {
+          const size_t index = w * 64 + static_cast<size_t>(std::countr_zero(pending));
+          try {
+            const facebook::jsi::Value& value = valueOf(index);
+            if (value.isNull() || value.isUndefined()) {
+              setBit(resetProps, index);
+              continue;
+            }
+            encodeFast(rt, index, value, out);
+            setBit(setProps, index);
+          } catch (const kolibri::binary::BufferOverflow&) {
+            throw;
+          } catch (const std::exception& error) {
+            logNotApplied(props_[index].name, error.what());
+          }
+        }
+      }
+    } catch (const kolibri::binary::BufferOverflow&) {
+      // Too large for the fast mode, which batches use: the caller stages it at once, in the slow one.
+      // The reserved handle goes back with the next release.
+      (void) StagedViewProps::adopt(target);
+      return kNotDeferred;
+    }
+
+    bool any = false;
+    for (size_t w = 0; w < words_; w++) {
+      out.writeAt<uint64_t>(w * 8, setProps[w]);
+      out.writeAt<uint64_t>((words_ + w) * 8, resetProps[w]);
+      any |= (setProps[w] | resetProps[w]) != 0;
+    }
+    if (!any) {
+      (void) StagedViewProps::adopt(target);
+      return 0;
+    }
+    batch.append(id, baseHandle, target, out.data(), out.size());
+    return target;
+  }
+
+  void ViewPropsCodec::encodeFast(
+    facebook::jsi::Runtime& rt,
+    const size_t index,
+    const facebook::jsi::Value& value,
+    kolibri::binary::BinaryBuffer& out
+  ) const {
+    switch (wires_[index]) {
+      case Wire::BOOLEAN:
+        out.write<uint8_t>(boolOf(value) ? 1 : 0);
+        break;
+      case Wire::INT:
+        out.write<int32_t>(static_cast<int32_t>(numberOf(value)));
+        break;
+      case Wire::LONG:
+        out.write<int64_t>(static_cast<int64_t>(numberOf(value)));
+        break;
+      case Wire::FLOAT:
+        out.write<float>(static_cast<float>(numberOf(value)));
+        break;
+      case Wire::DOUBLE:
+        out.write<double>(numberOf(value));
+        break;
+      case Wire::BUFFERED: {
+        const size_t start = out.size();
+        try {
+          out.write<int32_t>(0);
+          encodeToBuffer(rt, value, props_[index].type, out);
+        } catch (const kolibri::binary::BufferOverflow&) {
+          throw;
+        } catch (...) {
+          out.setSize(start);
+          throw;
+        }
+        out.writeAt<int32_t>(start, static_cast<int32_t>(out.size() - start - sizeof(int32_t)));
+        break;
+      }
+      case Wire::OBJECT:
+        // Crosses as a JNI object, outside the buffer: a batch can't carry it (see [stageDeferred]).
+        throw kolibri::binary::BufferOverflow();
+    }
   }
 
   int64_t ViewPropsCodec::stagePresent(
     facebook::jsi::Runtime& rt,
-    const facebook::jsi::Object& props,
     const PropMask& present,
+    const ValueOf& valueOf,
     const int64_t baseHandle
   ) const {
-    // By the cached property names: a property read by a `jsi::String` looks the name up first.
-    const std::shared_ptr<const RuntimeNames> ids = namesIn(rt);
     JNIEnv* env = kolibri::getEnv();
+    // Records pending in this thread's batch may build on handles this call would release.
+    flushPendingViewProps();
 
     // The committing thread's bridge buffer holds the payload until `decode` has read it. When the
     // buffer is in use, the props take the slow mode and no handle is released.
@@ -226,48 +361,15 @@ namespace expo::modules::v2::views {
           const descriptor::ViewPropSpec& prop = props_[index];
           // As on iOS: a value that doesn't convert changes no prop. A later update can still set it.
           try {
-            const facebook::jsi::Value value = props.getProperty(rt, ids->ids[index]);
+            const facebook::jsi::Value& value = valueOf(index);
             if (value.isNull() || value.isUndefined()) {
               setBit(resetProps, index);
               continue;
             }
-            if (slow) {
+            if (slow || wires_[index] == Wire::OBJECT) {
               pushObject(encodeToJni(env, rt, value, prop.type));
             } else {
-              switch (wires_[index]) {
-                case Wire::BOOLEAN:
-                  out->write<uint8_t>(boolOf(value) ? 1 : 0);
-                  break;
-                case Wire::INT:
-                  out->write<int32_t>(static_cast<int32_t>(numberOf(value)));
-                  break;
-                case Wire::LONG:
-                  out->write<int64_t>(static_cast<int64_t>(numberOf(value)));
-                  break;
-                case Wire::FLOAT:
-                  out->write<float>(static_cast<float>(numberOf(value)));
-                  break;
-                case Wire::DOUBLE:
-                  out->write<double>(numberOf(value));
-                  break;
-                case Wire::BUFFERED: {
-                  const size_t start = out->size();
-                  try {
-                    out->write<int32_t>(0);
-                    encodeToBuffer(rt, value, prop.type, *out);
-                  } catch (const kolibri::binary::BufferOverflow&) {
-                    throw;
-                  } catch (...) {
-                    out->setSize(start);
-                    throw;
-                  }
-                  out->writeAt<int32_t>(start, static_cast<int32_t>(out->size() - start - sizeof(int32_t)));
-                  break;
-                }
-                case Wire::OBJECT:
-                  pushObject(encodeToJni(env, rt, value, prop.type));
-                  break;
-              }
+              encodeFast(rt, index, value, *out);
             }
             setBit(setProps, index);
           } catch (const kolibri::binary::BufferOverflow&) {

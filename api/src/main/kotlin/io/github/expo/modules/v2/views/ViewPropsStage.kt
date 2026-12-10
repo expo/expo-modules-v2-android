@@ -86,8 +86,77 @@ object ViewPropsStage {
       }
   }
 
+  /** Stands in a reserved slot until [fill] gives it its props. */
+  private val RESERVED = Entry(Unit, -1L, 0L, null, false)
+
   /** Keeps [props] until [release], and returns its handle. */
   fun put(props: Any): Long = put(Entry(props, -1L, 0L, null, false))
+
+  /**
+   * Reserves [count] handles whose props come later, with [fill]: native code hands them out while a
+   * commit stages props, and decodes the commit's props in one batch before it mounts. A reserved
+   * handle resolves to nothing until it is filled, and is released like any other.
+   */
+  internal fun reserve(count: Int): LongArray = LongArray(count) { put(RESERVED) }
+
+  /**
+   * Gives the reserved [handle] its props, built on [base], with the first [words] of [changed] the
+   * props they changed. Does nothing once the handle is released.
+   */
+  @PublishedApi
+  internal fun fill(handle: Long, props: Any, base: Long, changed: LongArray, words: Int): Long {
+    fill(
+      handle,
+      if (words == 1) {
+        Entry(props, base, changed[0], null, true)
+      } else {
+        Entry(props, base, 0L, changed.copyOf(words), true)
+      },
+    )
+    return handle
+  }
+
+  /** Gives the reserved [handle] the props of [base], unchanged: its commit changed none of them. */
+  internal fun fillUnchanged(handle: Long, props: Any, base: Long) {
+    fill(handle, Entry(props, base, 0L, null, true))
+  }
+
+  private fun fill(handle: Long, entry: Entry) {
+    val waiter = synchronized(lock) {
+      val chunk = chunkOf(handle) ?: return
+      val index = indexOf(handle)
+      if (chunk.values[index] !== RESERVED) {
+        return
+      }
+      chunk.values[index] = entry
+      if (waiters.isEmpty()) null else waiters.remove(handle)
+    }
+    waiter?.let { it.listener.decoded(handle, it.target) }
+  }
+
+  private class Waiter(val listener: ViewPropsDecoder.DecodedListener, val target: Any)
+
+  /**
+   * By reserved handle: what to run once it is filled, for a reader that came too early. Fabric
+   * creates views ahead of their commit, with the props they were created with, and only gives such a
+   * view new props when a later commit changed them.
+   */
+  private val waiters = HashMap<Long, Waiter>()
+
+  /**
+   * The entry of [handle] as [entry] finds it; for a handle reserved and not filled yet, null, and
+   * [listener] hears of [target] on the thread that fills it, unless it is released first. A later
+   * call for the same handle replaces the listener.
+   */
+  internal fun entryOrWait(handle: Long, listener: ViewPropsDecoder.DecodedListener, target: Any): Entry? = synchronized(lock) {
+    val chunk = chunkOf(handle) ?: return null
+    val entry = chunk.values[indexOf(handle)]
+    if (entry === RESERVED) {
+      waiters[handle] = Waiter(listener, target)
+      return null
+    }
+    entry
+  }
 
   /** Keeps [props], built on [base], with the first [words] of [changed] the props it changed. */
   @PublishedApi
@@ -123,7 +192,7 @@ object ViewPropsStage {
   /** The entry of [handle], or null once it is released. */
   internal fun entry(handle: Long): Entry? = synchronized(lock) {
     val chunk = chunkOf(handle) ?: return null
-    chunk.values[indexOf(handle)]
+    chunk.values[indexOf(handle)]?.takeUnless { it === RESERVED }
   }
 
   /** Drops the props of [handle]. A handle released already, or never put, is ignored. */
@@ -135,6 +204,9 @@ object ViewPropsStage {
     if (chunk.values[index] == null) {
       // A free slot: a handle never given out.
       return
+    }
+    if (chunk.values[index] === RESERVED && waiters.isNotEmpty()) {
+      waiters.remove(handle)
     }
     chunk.values[index] = null
     chunk.generations[index] = (chunk.generations[index] + 1) and GENERATION_MASK
