@@ -4,7 +4,7 @@
 #
 # Usage:
 #   scripts/test-all-versions.sh              # every release in gradle/kotlin-versions.txt
-#   scripts/test-all-versions.sh 2.3.20 2.4.0 # a subset
+#   scripts/test-all-versions.sh 2.3.21 2.4.0 # a subset
 #
 # Failing builds keep their Gradle output in build/test-all-versions/<version>.log.
 

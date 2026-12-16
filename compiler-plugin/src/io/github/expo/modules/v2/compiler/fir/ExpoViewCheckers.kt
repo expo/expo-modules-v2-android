@@ -17,6 +17,7 @@ import org.jetbrains.kotlin.fir.declarations.getAnnotationByClassId
 import org.jetbrains.kotlin.fir.declarations.utils.isInner
 import org.jetbrains.kotlin.fir.declarations.utils.isLocal
 import org.jetbrains.kotlin.fir.resolve.providers.symbolProvider
+import org.jetbrains.kotlin.fir.resolve.toTypeParameterSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirRegularClassSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirTypeParameterSymbol
 import org.jetbrains.kotlin.fir.types.ConeClassLikeType
@@ -147,7 +148,7 @@ private fun findNativeViewProps(
     val classType = superType as? ConeClassLikeType ?: continue
     val arguments = classType.typeArguments.map { argument ->
       val type = argument.type
-      if (type is ConeTypeParameterType) substitution[type.lookupTag.typeParameterSymbol] else type
+      if (type is ConeTypeParameterType) type.toTypeParameterSymbol(session)?.let(substitution::get) else type
     }
     if (classType.classId == Identifiers.Classes.NativeView) {
       return NativeViewProps(arguments.firstOrNull())
