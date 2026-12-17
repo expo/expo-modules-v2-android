@@ -9,7 +9,7 @@ expo-modules-v2 = "0.3.2"
 compiler-plugin = "0.3.2"
 
 # https://github.com/expo/kolibri
-kolibri = "0.3.2"
+kolibri = "0.4.0"
 
 # https://github.com/JetBrains/kotlin
 # The oldest supported release. Every release in gradle/kotlin-versions.txt is built and tested;
