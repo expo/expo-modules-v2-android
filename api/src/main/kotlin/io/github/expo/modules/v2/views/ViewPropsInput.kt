@@ -68,6 +68,15 @@ class ViewPropsInput internal constructor() {
     changedWords[w] = changedWords[w] or (1L shl index)
   }
 
+  /**
+   * Set by [ViewPropsBatch] for one record of a batch: where its payload starts in the bridge buffer,
+   * and the reserved handle its props go to.
+   */
+  internal var batchStart = 0
+
+  @PublishedApi
+  internal var batchTarget = 0L
+
   /** Whether the commit sets or resets any prop. */
   @PublishedApi
   internal var anyTouched = false
@@ -405,8 +414,9 @@ class ViewPropsInput internal constructor() {
     nextUnread = 0
     objects = if (objectCount > 0) objectArrays.get() else null
 
-    buf.position = 0
-    buf.limit = payloadLength
+    // Limit first: a record of a batch can start past the previous limit.
+    buf.limit = batchStart + payloadLength
+    buf.position = batchStart
     ViewPropsStage.releaseFrom(buf, releasedCount)
 
     var touched = 0L
@@ -432,6 +442,8 @@ class ViewPropsInput internal constructor() {
 
   @PublishedApi
   internal fun finish() {
+    batchStart = 0
+    batchTarget = 0L
     objects?.fill(null, 0, objectCount)
     objects = null
     decoder = null

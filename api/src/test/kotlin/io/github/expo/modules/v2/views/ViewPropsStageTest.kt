@@ -95,4 +95,52 @@ class ViewPropsStageTest {
       handles.forEach(ViewPropsStage::release)
     }
   }
+
+  @Test
+  fun `a reserved handle resolves to nothing until it is filled`() {
+    val handle = ViewPropsStage.reserve(1)[0]
+    try {
+      assertNull(ViewPropsStage.entry(handle))
+      ViewPropsStage.fill(handle, "filled", 0L, longArrayOf(0b101), 1)
+      assertEquals("filled", ViewPropsStage.get(handle))
+      // Filled once: a second fill changes nothing.
+      ViewPropsStage.fill(handle, "again", 0L, longArrayOf(1), 1)
+      assertEquals("filled", ViewPropsStage.get(handle))
+    } finally {
+      ViewPropsStage.release(handle)
+    }
+  }
+
+  @Test
+  fun `a reader of a reserved handle hears when it is filled`() {
+    val (handle, other) = ViewPropsStage.reserve(2)
+    val heard = mutableListOf<Pair<Long, Any>>()
+    val listener = ViewPropsDecoder.DecodedListener { h, target -> heard += h to target }
+    try {
+      assertNull(ViewPropsStage.entryOrWait(handle, listener, "view"))
+      // A later reader replaces the earlier one.
+      assertNull(ViewPropsStage.entryOrWait(handle, listener, "view 2"))
+      ViewPropsStage.fill(other, "other", 0L, longArrayOf(1), 1)
+      assertEquals(emptyList(), heard)
+
+      ViewPropsStage.fill(handle, "props", 0L, longArrayOf(1), 1)
+      assertEquals(listOf<Pair<Long, Any>>(handle to "view 2"), heard)
+      assertEquals("props", ViewPropsStage.entryOrWait(handle, listener, "view")?.props)
+      assertEquals(1, heard.size)
+    } finally {
+      ViewPropsStage.release(handle)
+      ViewPropsStage.release(other)
+    }
+  }
+
+  @Test
+  fun `a reserved handle released before it is filled tells no one`() {
+    val handle = ViewPropsStage.reserve(1)[0]
+    var heard = 0
+    assertNull(ViewPropsStage.entryOrWait(handle, { _, _ -> heard++ }, "view"))
+    ViewPropsStage.release(handle)
+    ViewPropsStage.fill(handle, "late", 0L, longArrayOf(1), 1)
+    assertEquals(0, heard)
+    assertNull(ViewPropsStage.get(handle))
+  }
 }

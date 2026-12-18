@@ -1,11 +1,14 @@
 package io.github.expo.modules.v2.react.views
 
+import android.os.Handler
+import android.os.Looper
 import android.view.View
 import com.facebook.react.bridge.ReadableArray
 import com.facebook.react.uimanager.ReactStylesDiffMap
 import com.facebook.react.uimanager.SimpleViewManager
 import com.facebook.react.uimanager.ThemedReactContext
 import com.facebook.react.uimanager.ViewManagerDelegate
+import io.github.expo.modules.v2.views.ViewPropsDecoder
 
 class ExpoViewManager<V : ExpoNativeView<P>, P : Any>(
   private val definition: ExpoViewDefinition<V, P>,
@@ -24,9 +27,16 @@ class ExpoViewManager<V : ExpoNativeView<P>, P : Any>(
     super.updateProperties(viewToUpdate, props)
 
     viewToUpdate.apply {
-      mount(handle, decoder)
+      mount(handle, decoder, decodedLater)
       mountInitialIfNeeded(decoder)
     }
+  }
+
+  /** Mounts props a batch decoded after the view looked for them, on the UI thread. */
+  private val decodedLater = ViewPropsDecoder.DecodedListener { handle, target ->
+    @Suppress("UNCHECKED_CAST")
+    val view = target as V
+    mainHandler.post { view.mountDecoded(handle, decoder) }
   }
 
   override fun getDelegate(): ViewManagerDelegate<V> {
@@ -59,6 +69,8 @@ class ExpoViewManager<V : ExpoNativeView<P>, P : Any>(
   }
 
   companion object {
+    private val mainHandler = Handler(Looper.getMainLooper())
+
     /** Must stay in sync with `kPropsHandleKey` in `ExpoViewComponentDescriptor.h`. */
     const val PROPS_HANDLE_KEY = "__expoViewProps"
   }

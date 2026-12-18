@@ -8,6 +8,7 @@
 
 #include <expo-modules-v2/utils/Log.h>
 
+#include "FlushViewPropsOnCommit.h"
 #include "RawPropsAccess.h"
 
 #ifndef RN_SERIALIZABLE_STATE
@@ -143,7 +144,10 @@ namespace expo::modules::v2::react::views {
     const int64_t base = sourceProps.staged ? sourceProps.staged->handle() : 0;
 
     try {
-      return flavor().codec->stage(rt, jsiProps->value.asObject(rt), base);
+      // Decoded in one batch with the other views of the commit, before it mounts: one call into
+      // Kotlin per commit, not one per view.
+      const v2::views::ViewPropsCodec::StageOptions options{.batch = ensureFlushOnCommit(rt)};
+      return flavor().codec->stage(rt, jsiProps->value.asObject(rt), base, options);
     } catch (const std::exception& error) {
       logLine(std::string("Props of '") + flavor().name + "' were not staged: " + error.what());
       return {};
