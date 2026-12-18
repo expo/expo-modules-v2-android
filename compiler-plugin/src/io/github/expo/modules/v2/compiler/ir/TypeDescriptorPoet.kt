@@ -10,7 +10,6 @@ import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
 import org.jetbrains.kotlin.ir.declarations.IrParameterKind
-import org.jetbrains.kotlin.ir.declarations.createEmptyExternalPackageFragment
 import org.jetbrains.kotlin.ir.declarations.impl.IrFactoryImpl
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.impl.IrConstructorCallImpl
@@ -47,10 +46,7 @@ class TypeDescriptorPoet(
    * `Reflection.getOrCreateKotlinClass` wrap.
    */
   private val kClassJavaGetter: IrSimpleFunctionSymbol = run {
-    val kotlinJvmPackage = createEmptyExternalPackageFragment(
-      moduleFragment.descriptor,
-      FqName("kotlin.jvm"),
-    )
+    val kotlinJvmPackage = moduleFragment.emptyExternalPackage(FqName("kotlin.jvm"))
     val property = IrFactoryImpl.buildSyntheticProperty {
       name = Name.identifier("java")
     }.apply {

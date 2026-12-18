@@ -171,10 +171,10 @@ kotlin {
     optIn.add("org.jetbrains.kotlin.DeprecatedForRemovalCompilerApi")
     optIn.add("org.jetbrains.kotlin.fir.declarations.DirectDeclarationsAccess")
     optIn.add("org.jetbrains.kotlin.fir.symbols.SymbolInternals")
-    // From 2.2.20 the FIR checker and diagnostics APIs are declared with context parameters, which
-    // the compiler only lets us implement or call once the feature is enabled. It was experimental
-    // until it became part of the language in 2.4, where the flag is redundant (and warns).
-    if (kotlinVersion >= KotlinVersion(2, 2, 20) && kotlinVersion < KotlinVersion(2, 4, 0)) {
+    // The FIR checker and diagnostics APIs are declared with context parameters, which the compiler
+    // only lets us implement or call once the feature is enabled. It was experimental until it
+    // became part of the language in 2.4, where the flag is redundant (and warns).
+    if (kotlinVersion < KotlinVersion(2, 4, 0)) {
       freeCompilerArgs.add("-Xcontext-parameters")
     }
     // From 2.4.20 reading the message collector, which reports the `discoveredExpoPackages()`
