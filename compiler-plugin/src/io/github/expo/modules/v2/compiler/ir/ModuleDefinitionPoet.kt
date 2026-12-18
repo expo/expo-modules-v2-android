@@ -1,17 +1,28 @@
 package io.github.expo.modules.v2.compiler.ir
 
+import beverc.Dynamic
+import beverc.arg
+import beverc.callMember
+import beverc.construct
+import beverc.get
+import beverc.ir.IrTemplates
+import beverc.ir.exprListRef
+import beverc.ir.exprRef
+import beverc.ir.typeRef
+import beverc.javaClass
+import beverc.model.FunctionTemplate
+import beverc.run
+import beverc.spread
+import beverc.template
+import io.github.expo.modules.v2.compiler.definitions.ModuleBuilderMirror
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.ir.declarations.IrClass
-import org.jetbrains.kotlin.ir.declarations.IrParameterKind
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.expressions.IrExpression
-import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.defaultType
-import org.jetbrains.kotlin.ir.util.patchDeclarationParents
-import org.jetbrains.kotlin.utils.addToStdlib.ifTrue
 
 /**
- * Writes the body of a definition object's `define`, for a module or a shared object.
+ * Writes the body of a definition object's `define`, for a module or a shared object, from templates:
  *
  * ```
  * override fun define(builder: ModuleBuilder) {
@@ -25,115 +36,121 @@ import org.jetbrains.kotlin.utils.addToStdlib.ifTrue
  */
 internal class ModuleDefinitionPoet(
   private val context: IrPluginContext,
-  private val symbols: SymbolFinder,
-  private val poet: TypeDescriptorPoet,
   private val descriptors: DescriptorFields,
 ) {
-  private val irBuiltIns = context.irBuiltIns
-
   fun fill(
     define: IrSimpleFunction,
     owner: IrClass,
     exported: List<Exported>,
     sharedClasses: List<ExportedSharedClass> = emptyList(),
   ) {
-    val builder = define.parameters.single { it.kind == IrParameterKind.Regular }
+    val declarations = exported.map { export ->
+      when (export) {
+        is ExportedFunction -> declareFunction(export, owner, define)
+        is ExportedProperty -> declareProperty(export, owner, define)
+        is ExportedEvent -> declareEvent(export, owner, define)
+      }
+    } + sharedClasses.map { declareSharedClass(it, owner, define) }
 
-    val body = context.irFactory.createSyntheticBlockBody()
-    for (export in exported) {
-      body.statements += when (export) {
-        is ExportedFunction -> declareFunction(export, builder.get(), owner)
-        is ExportedProperty -> declareProperty(export, builder.get(), owner)
-        is ExportedEvent -> declareEvent(export, builder.get(), owner)
+    val statements = exprListRef(declarations.map { IrTemplates.expression(it, define, context) })
+    define.fillBody(template { -> statements.run() }, context)
+  }
+
+  /** `builder.function("add", AnyType(...), ..., returns = AnyType(...), methodName = "add")` */
+  private fun declareFunction(export: ExportedFunction, owner: IrClass, define: IrSimpleFunction): FunctionTemplate {
+    val jsName = export.jsName
+    val methodName = methodNameOf(export)
+    val arguments = anyTypesOf(export.arguments, owner, define)
+    val result = exprRef(anyTypeOf(export.result, owner, define))
+    if (export.isAsync) {
+      return template { builder: ModuleBuilderMirror ->
+        builder.callMember<Unit>(
+          "function",
+          jsName,
+          *arguments.spread<AnyTypeMirror>(),
+          arg("returns", result.get<AnyTypeMirror>()),
+          arg("methodName", methodName),
+          arg("isAsync", true),
+        )
       }
     }
-    for (sharedClass in sharedClasses) {
-      body.statements += declareSharedClass(sharedClass, builder.get(), owner)
+    return template { builder: ModuleBuilderMirror ->
+      builder.callMember<Unit>(
+        "function",
+        jsName,
+        *arguments.spread<AnyTypeMirror>(),
+        arg("returns", result.get<AnyTypeMirror>()),
+        arg("methodName", methodName),
+      )
     }
-    define.body = body
-    define.patchDeclarationParents(define.parent)
   }
 
-  private fun declareFunction(export: ExportedFunction, builder: IrExpression, owner: IrClass): IrExpression {
-    val anyTypeType = symbols.classes.anyType.owner.defaultType
-    val arguments = mutableListOf(
-      poet.string(export.jsName),
-      IrSyntheticVarargImpl(
-        type = irBuiltIns.arrayClass.typeWith(anyTypeType),
-        varargElementType = anyTypeType,
-        elements = export.arguments.map { anyTypeOf(it, owner) },
-      ),
-      anyTypeOf(export.result, owner),
-      poet.string(methodNameOf(export)),
-    )
-
-    if (export.isAsync) {
-      arguments += poet.boolean(true)
-    }
-
-    return callOn(
-      function = symbols.functions.builderFunction,
-      receiver = builder,
-      arguments = arguments,
-      returnType = irBuiltIns.unitType,
-    )
-  }
-
-  /** `builder.sharedClass("Klass", Klass::class.java, AnyType(...), ...)` */
+  /** `builder.sharedClass("Klass", Klass::class.java, AnyType(...), ..., trampolineName = "...")` */
   private fun declareSharedClass(
     export: ExportedSharedClass,
-    builder: IrExpression,
     owner: IrClass,
-  ): IrExpression {
-    val anyTypeType = symbols.classes.anyType.owner.defaultType
-    return callOn(
-      function = symbols.functions.builderSharedClass,
-      receiver = builder,
-      arguments = listOf(
-        poet.string(export.jsName),
-        poet.javaClass(export.sharedClass.defaultType),
-        IrSyntheticVarargImpl(
-          type = irBuiltIns.arrayClass.typeWith(anyTypeType),
-          varargElementType = anyTypeType,
-          elements = export.arguments.map { anyTypeOf(it, owner) },
-        ),
-        poet.string(export.trampolineName),
-      ),
-      returnType = irBuiltIns.unitType,
-    )
+    define: IrSimpleFunction,
+  ): FunctionTemplate {
+    val jsName = export.jsName
+    val sharedType = typeRef(export.sharedClass.defaultType)
+    val arguments = anyTypesOf(export.arguments, owner, define)
+    val trampolineName = export.trampolineName
+    return template { builder: ModuleBuilderMirror ->
+      builder.callMember<Unit>(
+        "sharedClass",
+        jsName,
+        sharedType.javaClass(),
+        *arguments.spread<AnyTypeMirror>(),
+        arg("trampolineName", trampolineName),
+      )
+    }
   }
 
-  private fun declareProperty(export: ExportedProperty, builder: IrExpression, owner: IrClass): IrExpression =
-    callOn(
-      function = symbols.functions.builderProperty,
-      receiver = builder,
-      arguments = listOfNotNull(
-        poet.string(export.jsName),
-        anyTypeOf(export.getterPlan, owner),
-        poet.boolean(export.property.isVar),
-        poet.string(propertyNameOf(export)),
-        anyTypeOf(export.setterPlan ?: export.getterPlan, owner),
-        export.isConstant.ifTrue { poet.boolean(true) },
-      ),
-      returnType = irBuiltIns.unitType,
-    )
+  /** `builder.property("count", AnyType(...), mutable, "count", AnyType(...)[, constant = true])` */
+  private fun declareProperty(export: ExportedProperty, owner: IrClass, define: IrSimpleFunction): FunctionTemplate {
+    val jsName = export.jsName
+    val type = exprRef(anyTypeOf(export.getterPlan, owner, define))
+    val mutable = export.property.isVar
+    val propertyName = propertyNameOf(export)
+    val setterType = exprRef(anyTypeOf(export.setterPlan ?: export.getterPlan, owner, define))
+    if (export.isConstant) {
+      return template { builder: ModuleBuilderMirror ->
+        builder.callMember<Unit>(
+          "property",
+          jsName,
+          type.get<AnyTypeMirror>(),
+          mutable,
+          propertyName,
+          setterType.get<AnyTypeMirror>(),
+          true,
+        )
+      }
+    }
+    return template { builder: ModuleBuilderMirror ->
+      builder.callMember<Unit>("property", jsName, type.get<AnyTypeMirror>(), mutable, propertyName, setterType.get<AnyTypeMirror>())
+    }
+  }
 
   /** `builder.event("changed", AnyType(...))` */
-  private fun declareEvent(export: ExportedEvent, builder: IrExpression, owner: IrClass): IrExpression =
-    callOn(
-      function = symbols.functions.builderEvent,
-      receiver = builder,
-      arguments = listOf(poet.string(export.jsName), anyTypeOf(export.payload, owner)),
-      returnType = irBuiltIns.unitType,
-    )
+  private fun declareEvent(export: ExportedEvent, owner: IrClass, define: IrSimpleFunction): FunctionTemplate {
+    val jsName = export.jsName
+    val payload = exprRef(anyTypeOf(export.payload, owner, define))
+    return template { builder: ModuleBuilderMirror -> builder.callMember<Unit>("event", jsName, payload.get<AnyTypeMirror>()) }
+  }
+
+  private fun anyTypesOf(plans: List<ValuePlan>, owner: IrClass, define: IrSimpleFunction) =
+    exprListRef(plans.map { anyTypeOf(it, owner, define) })
 
   /** `AnyType(descriptor, useBuffer)`, the descriptor shared with [owner]'s trampolines. */
-  private fun anyTypeOf(plan: ValuePlan, owner: IrClass): IrExpression =
-    poet.constructorCall(
-      constructor = symbols.constructors.anyType,
-      type = symbols.classes.anyType.owner.defaultType,
-      arguments = listOf(descriptors.read(owner, plan.type), poet.boolean(plan.buffered)),
+  private fun anyTypeOf(plan: ValuePlan, owner: IrClass, define: IrSimpleFunction): IrExpression {
+    val descriptor = exprRef(descriptors.read(owner, plan.type))
+    val buffered = plan.buffered
+    return IrTemplates.expression(
+      template { -> construct<AnyTypeMirror>(descriptor.get<Dynamic>(), buffered) },
+      define,
+      context,
     )
+  }
 
   /** The JVM method the bridge resolves: the user's own when no trampoline stands in front of it. */
   private fun methodNameOf(export: ExportedFunction): String =

@@ -26,14 +26,10 @@ import org.jetbrains.kotlin.ir.expressions.impl.IrDelegatingConstructorCallImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrElseBranchImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrFunctionExpressionImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrGetFieldImpl
-import org.jetbrains.kotlin.ir.expressions.impl.IrSetFieldImpl
-import org.jetbrains.kotlin.ir.expressions.impl.IrWhileLoopImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrGetObjectValueImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrGetValueImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrInstanceInitializerCallImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrReturnImpl
-import org.jetbrains.kotlin.ir.expressions.impl.IrSetValueImpl
-import org.jetbrains.kotlin.ir.expressions.impl.IrTryImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrTypeOperatorCallImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrVarargImpl
 import org.jetbrains.kotlin.ir.expressions.impl.IrWhenImpl
@@ -64,34 +60,6 @@ fun IrSyntheticGetFieldImpl(
   superQualifierSymbol = superQualifierSymbol
 )
 
-fun IrSyntheticSetFieldImpl(
-  symbol: IrFieldSymbol,
-  receiver: IrExpression?,
-  value: IrExpression,
-  type: IrType,
-) = IrSetFieldImpl(
-  startOffset = SYNTHETIC_OFFSET,
-  endOffset = SYNTHETIC_OFFSET,
-  symbol = symbol,
-  receiver = receiver,
-  value = value,
-  type = type,
-)
-
-fun IrSyntheticWhileLoopImpl(
-  type: IrType,
-  condition: IrExpression,
-  body: IrExpression,
-) = IrWhileLoopImpl(
-  startOffset = SYNTHETIC_OFFSET,
-  endOffset = SYNTHETIC_OFFSET,
-  type = type,
-  origin = null,
-).apply {
-  this.condition = condition
-  this.body = body
-}
-
 fun IrSyntheticGetValueImpl(
   type: IrType,
   symbol: IrValueSymbol,
@@ -101,20 +69,6 @@ fun IrSyntheticGetValueImpl(
   endOffset = SYNTHETIC_OFFSET,
   type = type,
   symbol = symbol,
-  origin = origin,
-)
-
-fun IrSyntheticSetValueImpl(
-  type: IrType,
-  symbol: IrValueSymbol,
-  value: IrExpression,
-  origin: IrStatementOrigin? = null,
-) = IrSetValueImpl(
-  startOffset = SYNTHETIC_OFFSET,
-  endOffset = SYNTHETIC_OFFSET,
-  type = type,
-  symbol = symbol,
-  value = value,
   origin = origin,
 )
 
@@ -242,12 +196,6 @@ fun IrSyntheticBlockImpl(
   statements = statements,
 )
 
-fun IrSyntheticTryImpl(type: IrType) = IrTryImpl(
-  startOffset = SYNTHETIC_OFFSET,
-  endOffset = SYNTHETIC_OFFSET,
-  type = type,
-)
-
 fun IrSyntheticWhenImpl(
   type: IrType,
   origin: IrStatementOrigin? = null,
@@ -313,51 +261,6 @@ internal fun IrValueDeclaration.get(): IrExpression =
 
 internal fun objectValue(symbol: IrClassSymbol): IrExpression =
   IrSyntheticGetObjectValueImpl(symbol.owner.defaultType, symbol)
-
-/** A call on an instance [receiver]. */
-internal fun callOn(
-  function: IrSimpleFunctionSymbol,
-  receiver: IrExpression,
-  arguments: List<IrExpression> = emptyList(),
-  returnType: IrType = function.owner.returnType,
-  typeArguments: List<IrType> = emptyList(),
-): IrExpression = buildCall(function, receiver, arguments, returnType, typeArguments)
-
-/** A call on an `object`, such as `Trampoline.arguments(...)` or `Bridge.fromJni(...)`. */
-internal fun callStatic(
-  function: IrSimpleFunctionSymbol,
-  owner: IrClassSymbol,
-  arguments: List<IrExpression> = emptyList(),
-  returnType: IrType = function.owner.returnType,
-  typeArguments: List<IrType> = emptyList(),
-): IrExpression = buildCall(function, objectValue(owner), arguments, returnType, typeArguments)
-
-private fun buildCall(
-  function: IrSimpleFunctionSymbol,
-  dispatchReceiver: IrExpression?,
-  arguments: List<IrExpression>,
-  returnType: IrType,
-  typeArguments: List<IrType>,
-): IrExpression = IrSyntheticCallImpl(
-  returnType, function,
-  typeArgumentsCount = typeArguments.size,
-).apply {
-  typeArguments.forEachIndexed { index, type -> this.typeArguments[index] = type }
-  var next = 0
-  function.owner.parameters.forEach { parameter ->
-    when (parameter.kind) {
-      IrParameterKind.DispatchReceiver ->
-        this.arguments[parameter.indexInParameters] = dispatchReceiver
-      // Trailing parameters the caller did not supply keep a null slot, which is how IR spells
-      // "use the declared default". That is what lets a `:api` DSL function grow an optional
-      // parameter without every call site here having to name it.
-      IrParameterKind.Regular ->
-        this.arguments[parameter.indexInParameters] = arguments.getOrNull(next++)
-
-      else -> Unit
-    }
-  }
-}
 
 internal fun newInstance(
   constructor: IrConstructorSymbol,

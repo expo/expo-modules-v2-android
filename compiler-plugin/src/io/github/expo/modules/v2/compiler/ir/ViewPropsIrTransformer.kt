@@ -1,8 +1,32 @@
 package io.github.expo.modules.v2.compiler.ir
 
+import beverc.Dynamic
+import beverc.This
+import beverc.call
+import beverc.callMember
+import beverc.construct
+import beverc.get
+import beverc.getField
+import beverc.ir.IrTemplates
+import beverc.ir.constructorRef
+import beverc.ir.exprListRef
+import beverc.ir.exprRef
+import beverc.ir.fieldRef
+import beverc.ir.functionRef
+import beverc.ir.typeRef
+import beverc.javaClass
+import beverc.model.FunctionTemplate
+import beverc.run
+import beverc.set
+import beverc.setField
+import beverc.template
+import beverc.typeArgs
 import io.github.expo.modules.v2.compiler.BufferChoice
 import io.github.expo.modules.v2.compiler.Identifiers
 import io.github.expo.modules.v2.compiler.ViewPropsKey
+import io.github.expo.modules.v2.compiler.viewprops.PropsMaskMirror
+import io.github.expo.modules.v2.compiler.viewprops.ViewPropSpecMirror
+import io.github.expo.modules.v2.compiler.viewprops.ViewPropsInputMirror
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.descriptors.DescriptorVisibilities
 import org.jetbrains.kotlin.descriptors.Modality
@@ -10,12 +34,11 @@ import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.builders.declarations.addValueParameter
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
+import org.jetbrains.kotlin.ir.declarations.IrDeclarationParent
 import org.jetbrains.kotlin.ir.declarations.IrField
 import org.jetbrains.kotlin.ir.declarations.IrParameterKind
 import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
-import org.jetbrains.kotlin.ir.declarations.IrValueParameter
-import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrTypeOperator
 import org.jetbrains.kotlin.ir.types.IrType
@@ -25,7 +48,6 @@ import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.createDispatchReceiverParameter
 import org.jetbrains.kotlin.ir.util.defaultType
-import org.jetbrains.kotlin.ir.util.functions
 import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.kotlinFqName
 import org.jetbrains.kotlin.ir.util.patchDeclarationParents
@@ -33,12 +55,13 @@ import org.jetbrains.kotlin.ir.util.primaryConstructor
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
 import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.jetbrains.kotlin.name.Name
-import org.jetbrains.kotlin.util.OperatorNameConventions
 
 /**
  * Fills the decoder the FIR extension declared for a `@ViewProps` class, and adds the members that
  * read and write the props' fields to the class itself (see [ViewPropsDecoderGenerator][
- * io.github.expo.modules.v2.compiler.fir.ViewPropsDecoderGenerator]):
+ * io.github.expo.modules.v2.compiler.viewprops.ViewPropsDecoderGenerator]). The bodies are beverc
+ * templates; the members added here, and the decoder's constructor, whose superclass takes arguments,
+ * are declared with IR builders:
  *
  * ```
  * // In CardProps, whose prop fields stop being final. A prop type with no shared descriptor gets a
@@ -97,14 +120,6 @@ class ViewPropsIrTransformer(
   )
 
   private val irBuiltIns = context.irBuiltIns
-
-  /** `Int.plus(Int)` */
-  private val intPlus by lazy {
-    irBuiltIns.intClass.functions.single { function ->
-      function.owner.name == OperatorNameConventions.PLUS &&
-        function.owner.parameters.singleOrNull { it.kind == IrParameterKind.Regular }?.type == irBuiltIns.intType
-    }
-  }
   private val policy = TransportPolicy(context, symbols)
 
   /** The props class's static `type$N` fields, read by its decoder and by `applyTouched`. */
@@ -198,8 +213,10 @@ class ViewPropsIrTransformer(
       symbols.classes.viewPropsInput.owner.defaultType,
       IrDeclarationOrigin.DEFINED,
     )
-    val defaults = function.addValueParameter(Name.identifier("defaults"), propsType, IrDeclarationOrigin.DEFINED)
+    function.addValueParameter(Name.identifier("defaults"), propsType, IrDeclarationOrigin.DEFINED)
 
+    // A template cannot call `super<Cloneable>.clone()`, and the branches below read `next` and
+    // `touched`, which they could not see as locals of another template. So both are declared here.
     val clone = IrSyntheticCallImpl(
       type = irBuiltIns.anyType,
       symbol = symbols.functions.clone,
@@ -207,7 +224,7 @@ class ViewPropsIrTransformer(
     ).apply {
       arguments[0] = self.get()
     }
-    val next = buildSyntheticVariable(
+    val nextVariable = buildSyntheticVariable(
       parent = function,
       origin = IrDeclarationOrigin.DEFINED,
       name = Name.identifier("next"),
@@ -215,101 +232,108 @@ class ViewPropsIrTransformer(
     ).apply {
       initializer = IrSyntheticTypeOperatorCallImpl(propsType, IrTypeOperator.CAST, propsType, clone)
     }
-
-    val touched = buildSyntheticVariable(
+    val touchedVariable = buildSyntheticVariable(
       parent = function,
       origin = IrDeclarationOrigin.DEFINED,
       name = Name.identifier("touched"),
       type = irBuiltIns.intType,
       isVar = true,
     ).apply {
-      initializer = nextTouched(input, int(0))
+      initializer = expression(template { input: ViewPropsInputMirror, _: Dynamic -> input.nextTouched(0) }, function)
     }
+    val next = exprRef(nextVariable)
+    val touched = exprRef(touchedVariable)
 
-    // `nextTouched` returns only the indices of props, so the `when` needs no `else`.
-    val switch = IrSyntheticWhenImpl(irBuiltIns.unitType).apply {
-      for (prop in props) {
-        branches += IrSyntheticBranchImpl(
-          condition = equals(touched.get(), int(prop.index)),
-          result = IrSyntheticSetFieldImpl(
-            symbol = prop.field.symbol,
-            receiver = next.get(),
-            value = read(propsClass, prop, input, current = getField(prop, self), default = getField(prop, defaults)),
-            type = irBuiltIns.unitType,
-          ),
-        )
+    // `when { touched == 0 -> next.title = ...; touched == 1 -> ... }`, a `tableswitch` on the JVM.
+    // `nextTouched` returns only the indices of props, so it needs no `else`.
+    val switch = context.flatWhen(
+      irBuiltIns.unitType,
+      props.map { prop ->
+        val index = prop.index
+        val field = fieldRef(prop.field)
+        val read = exprRef(expression(read(propsClass, prop), function))
+        expression(template { -> touched.get<Int>() == index }, function) to
+          expression(template { -> next.get<Dynamic>().setField(field, read.get<Dynamic>()) }, function)
+      },
+    )
+    val branches = exprListRef(listOf(switch))
+    // Parameters bind from the end: `input`, then `defaults`.
+    val loop = template { input: ViewPropsInputMirror, _: Dynamic ->
+      while (touched.get<Int>() >= 0) {
+        branches.run()
+        // One call after the `when`, not one in each branch.
+        touched.set(input.nextTouched(touched.get<Int>() + 1))
       }
     }
-    // One call after the `when`, not one in each branch.
-    val advance = assign(touched, nextTouched(input, plus(touched.get(), int(1))))
-
-    val loop = IrSyntheticWhileLoopImpl(
-      type = irBuiltIns.unitType,
-      condition = IrSyntheticCallImpl(
-        type = irBuiltIns.booleanType,
-        symbol = irBuiltIns.greaterOrEqualFunByOperandType.getValue(irBuiltIns.intClass),
-      ).apply {
-        arguments[0] = touched.get()
-        arguments[1] = int(0)
-      },
-      body = IrSyntheticBlockImpl(type = irBuiltIns.unitType, statements = listOf(switch, advance)),
-    )
 
     function.body = context.irFactory.createSyntheticBlockBody().apply {
-      statements += next
-      statements += touched
-      statements += loop
-      statements += IrSyntheticReturnImpl(irBuiltIns.nothingType, function.symbol, next.get())
+      statements += nextVariable
+      statements += touchedVariable
+      statements += IrTemplates.statements(loop, function, context)
+      statements += IrSyntheticReturnImpl(irBuiltIns.nothingType, function.symbol, nextVariable.get())
     }
     function.patchDeclarationParents(propsClass)
     return function
   }
 
-  /** `input.<reader>(index, current, default)`, and `type$N` last for a generic reader. */
-  private fun read(
-    propsClass: IrClass,
-    prop: Prop,
-    input: IrValueParameter,
-    current: IrExpression,
-    default: IrExpression,
-  ): IrExpression {
-    val generic = prop.reader.isGeneric
-    val arguments = listOf(int(prop.index), current, default)
-    return callOn(
-      function = symbols.functions.viewPropsInput(Name.identifier(prop.reader.functionName)),
-      receiver = input.get(),
-      arguments = if (generic) arguments + descriptors.read(propsClass, prop.type) else arguments,
-      returnType = prop.type,
-      typeArguments = if (generic) listOf(prop.type) else emptyList(),
-    )
+  /**
+   * `input.<reader>(index, this.<prop>, defaults.<prop>)`, with the prop's `type$N` last for a generic
+   * reader.
+   */
+  private fun read(propsClass: IrClass, prop: Prop): FunctionTemplate {
+    val reader = prop.reader.functionName
+    val index = prop.index
+    val field = fieldRef(prop.field)
+    if (!prop.reader.isGeneric) {
+      return template { self: This, input: ViewPropsInputMirror, defaults: Dynamic ->
+        input.callMember<Dynamic>(reader, index, self.getField<Dynamic>(field), defaults.getField<Dynamic>(field))
+      }
+    }
+
+    val type = typeRef(prop.type)
+    val descriptor = exprRef(descriptors.read(propsClass, prop.type))
+    return template { self: This, input: ViewPropsInputMirror, defaults: Dynamic ->
+      input.callMember<Dynamic>(
+        reader,
+        typeArgs(type),
+        index,
+        self.getField<Dynamic>(field),
+        defaults.getField<Dynamic>(field),
+        descriptor.get<Dynamic>(),
+      )
+    }
   }
 
-  /** `fun changedMask$ExpoModulesV2(new: CardProps, out: PropsMask)`, called on the old props. */
+  /**
+   * `fun changedMask$ExpoModulesV2(new: CardProps, out: PropsMask)`, called on the old props:
+   * `if (this.title != new.title) out.set(0)` for each prop.
+   */
   private fun addChangedMask(propsClass: IrClass, props: List<Prop>): IrSimpleFunction {
     val function = declare(propsClass, Identifiers.Names.CHANGED_MASK_HELPER, irBuiltIns.unitType)
-    val old = function.dispatchReceiver()
-    val new = function.addValueParameter(Name.identifier("new"), propsClass.defaultType, IrDeclarationOrigin.DEFINED)
-    val out = function.addValueParameter(
+    function.addValueParameter(Name.identifier("new"), propsClass.defaultType, IrDeclarationOrigin.DEFINED)
+    function.addValueParameter(
       Name.identifier("out"),
       symbols.classes.propsMask.owner.defaultType,
       IrDeclarationOrigin.DEFINED,
     )
 
-    function.body = context.irFactory.createSyntheticBlockBody().apply {
-      for (prop in props) {
-        val operator = if (prop.comparesByReference) irBuiltIns.eqeqeqSymbol else irBuiltIns.eqeqSymbol
-        val same = IrSyntheticCallImpl(irBuiltIns.booleanType, operator).apply {
-          arguments[0] = getField(prop, old)
-          arguments[1] = getField(prop, new)
+    val checks = exprListRef(
+      props.map { prop ->
+        val index = prop.index
+        val field = fieldRef(prop.field)
+        val check = if (prop.comparesByReference) {
+          template { self: This, new: Dynamic, out: PropsMaskMirror ->
+            if (self.getField<Dynamic>(field) !== new.getField<Dynamic>(field)) out.set(index)
+          }
+        } else {
+          template { self: This, new: Dynamic, out: PropsMaskMirror ->
+            if (self.getField<Dynamic>(field) != new.getField<Dynamic>(field)) out.set(index)
+          }
         }
-        statements += IrSyntheticWhenImpl(irBuiltIns.unitType).apply {
-          branches += IrSyntheticBranchImpl(
-            condition = not(same),
-            result = callOn(symbols.functions.propsMaskSet, out.get(), listOf(int(prop.index))),
-          )
-        }
-      }
-    }
+        expression(check, function)
+      },
+    )
+    function.fillBody(template { -> checks.run() }, context)
     function.patchDeclarationParents(propsClass)
     return function
   }
@@ -318,6 +342,7 @@ class ViewPropsIrTransformer(
   private fun addDefaultsField(propsClass: IrClass, decoderClass: IrClass): IrField {
     val constructor = propsClass.primaryConstructor
       ?: error("@ViewProps class ${propsClass.name} has no primary constructor")
+    val newProps = constructorRef(constructor)
     return context.irFactory.buildSyntheticField {
       name = Identifiers.Names.DEFAULTS_FIELD
       type = propsClass.defaultType
@@ -328,7 +353,7 @@ class ViewPropsIrTransformer(
       parent = decoderClass
       // Every parameter has a default, so the call names none of them.
       initializer = context.irFactory.createSyntheticExpressionBody(
-        newInstance(constructor.symbol, emptyList(), propsClass.defaultType),
+        expression(template { -> newProps.call<Dynamic>() }, this),
       )
       decoderClass.declarations.add(0, this)
     }
@@ -337,25 +362,24 @@ class ViewPropsIrTransformer(
   /**
    * `<init>() { super(CardProps::class.java, ViewPropSpec("title", AnyType(STRING, true)), ...);
    * <instance initializers> }`. Nothing registers the decoder here: `discoveredExpoTypes()` indexes it.
+   *
+   * A template's constructor calls the superclass's constructor without arguments, so the delegating
+   * call is built here, from templates of its arguments.
    */
   private fun fillDecoderConstructor(propsClass: IrClass, decoderClass: IrClass, props: List<Prop>) {
     val constructor = decoderClass.constructors.singleOrNull() ?: return
     val specType = symbols.classes.viewPropSpec.owner.defaultType
 
     val specs = props.map { prop ->
-      newInstance(
-        symbols.constructors.viewPropSpec,
-        listOf(
-          poet.string(prop.name),
-          newInstance(
-            symbols.constructors.anyType,
-            listOf(descriptors.read(propsClass, prop.type), poet.boolean(prop.buffered)),
-            symbols.classes.anyType.owner.defaultType,
-          ),
-        ),
-        specType,
-      )
+      val name = prop.name
+      val buffered = prop.buffered
+      val descriptor = exprRef(descriptors.read(propsClass, prop.type))
+      val spec = template { ->
+        construct<ViewPropSpecMirror>(name, construct<AnyTypeMirror>(descriptor.get<Dynamic>(), buffered))
+      }
+      expression(spec, constructor)
     }
+    val propsType = typeRef(propsClass.defaultType)
 
     val superCall = IrSyntheticDelegatingConstructorCallImpl(
       type = irBuiltIns.unitType,
@@ -364,7 +388,7 @@ class ViewPropsIrTransformer(
     ).apply {
       typeArguments[0] = propsClass.defaultType
       val parameters = symbol.owner.parameters.filter { it.kind == IrParameterKind.Regular }
-      arguments[parameters[0].indexInParameters] = poet.javaClass(propsClass.defaultType)
+      arguments[parameters[0].indexInParameters] = expression(template { -> propsType.javaClass() }, constructor)
       arguments[parameters[1].indexInParameters] = IrSyntheticVarargImpl(
         type = irBuiltIns.arrayClass.typeWith(specType),
         varargElementType = specType,
@@ -380,50 +404,37 @@ class ViewPropsIrTransformer(
 
   /** `override fun defaults(): CardProps = defaults$ExpoModulesV2` */
   private fun fillDefaults(decoderClass: IrClass, defaultsField: IrField) {
-    val function = decoderClass.function(Identifiers.Names.DEFAULTS) ?: return
-    function.body = context.irFactory.createSyntheticBlockBody().apply {
-      statements += IrSyntheticReturnImpl(
-        irBuiltIns.nothingType,
-        function.symbol,
-        IrSyntheticGetFieldImpl(defaultsField.symbol, defaultsField.type, function.dispatchReceiver().get()),
-      )
-    }
+    val defaults = fieldRef(defaultsField)
+    decoderClass.declaredFunction(Identifiers.Names.DEFAULTS)
+      .fillBody(template { self: This -> self.getField<Dynamic>(defaults) }, context)
   }
 
   /** `override fun applyTouched(base, input) = base.applyTouched$ExpoModulesV2(input, defaults$ExpoModulesV2)` */
   private fun fillApplyTouched(decoderClass: IrClass, helper: IrSimpleFunction, defaultsField: IrField) {
-    val function = decoderClass.function(Identifiers.Names.APPLY_TOUCHED) ?: return
-    val (base, input) = function.parameters.filter { it.kind == IrParameterKind.Regular }
-    val defaults = IrSyntheticGetFieldImpl(defaultsField.symbol, defaultsField.type, function.dispatchReceiver().get())
-    function.body = context.irFactory.createSyntheticBlockBody().apply {
-      statements += IrSyntheticReturnImpl(
-        irBuiltIns.nothingType,
-        function.symbol,
-        callOn(helper.symbol, base.get(), listOf(input.get(), defaults)),
-      )
-    }
+    val applyTouched = functionRef(helper)
+    val defaults = fieldRef(defaultsField)
+    decoderClass.declaredFunction(Identifiers.Names.APPLY_TOUCHED).fillBody(
+      template { self: This, base: Dynamic, input: Dynamic ->
+        base.callMember<Dynamic>(applyTouched, input, self.getField<Dynamic>(defaults))
+      },
+      context,
+    )
   }
 
   /** `override fun changedMask(old, new, out) = old.changedMask$ExpoModulesV2(new, out)` */
   private fun fillChangedMask(decoderClass: IrClass, helper: IrSimpleFunction) {
-    val function = decoderClass.function(Identifiers.Names.CHANGED_MASK) ?: return
-    val (old, new, out) = function.parameters.filter { it.kind == IrParameterKind.Regular }
-    function.body = context.irFactory.createSyntheticBlockBody().apply {
-      statements += callOn(helper.symbol, old.get(), listOf(new.get(), out.get()))
-    }
+    val changedMask = functionRef(helper)
+    decoderClass.declaredFunction(Identifiers.Names.CHANGED_MASK).fillBody(
+      template { old: Dynamic, new: Dynamic, out: Dynamic -> old.callMember<Unit>(changedMask, new, out) },
+      context,
+    )
   }
 
   /** `val viewPropsDecoder$ExpoModulesV2 = ViewPropsDecoder$ExpoModulesV2()` */
   private fun fillCompanion(decoderClass: IrClass, companion: IrClass) {
     companion.constructors.singleOrNull()?.let { constructor ->
       if (constructor.body == null) {
-        constructor.body = context.irFactory.createSyntheticBlockBody().apply {
-          statements += IrSyntheticDelegatingConstructorCallImpl(
-            type = irBuiltIns.unitType,
-            symbol = irBuiltIns.anyClass.constructors.single(),
-          )
-          statements += IrSyntheticInstanceInitializerCallImpl(companion.symbol, irBuiltIns.unitType)
-        }
+        IrTemplates.constructorBody(constructor, null, context)
       }
     }
 
@@ -432,8 +443,9 @@ class ViewPropsIrTransformer(
       .firstOrNull { it.name == Identifiers.Names.VIEW_PROPS_DECODER_PROPERTY }
       ?: return
     val backingField = property.backingField ?: return
+    val newDecoder = constructorRef(decoderClass.constructors.single())
     backingField.initializer = context.irFactory.createSyntheticExpressionBody(
-      IrSyntheticConstructorCallImpl(decoderClass.defaultType, decoderClass.constructors.single().symbol),
+      expression(template { -> newDecoder.call<Dynamic>() }, backingField),
     )
     property.generateDefaultPropertyGetter(context.irFactory)
   }
@@ -449,42 +461,8 @@ class ViewPropsIrTransformer(
       createDispatchReceiverParameter()
     }
 
-  private fun IrSimpleFunction.dispatchReceiver(): IrValueParameter =
-    parameters.single { it.kind == IrParameterKind.DispatchReceiver }
-
-  private fun IrClass.function(name: Name): IrSimpleFunction? =
-    declarations.filterIsInstance<IrSimpleFunction>().firstOrNull { it.name == name }
-
-  private fun getField(prop: Prop, receiver: IrValueParameter): IrExpression =
-    IrSyntheticGetFieldImpl(prop.field.symbol, prop.type, receiver.get())
-
-  private fun nextTouched(input: IrValueParameter, from: IrExpression): IrExpression =
-    callOn(
-      symbols.functions.viewPropsInput(Identifiers.Names.NEXT_TOUCHED),
-      input.get(),
-      listOf(from),
-      irBuiltIns.intType,
-    )
-
-  /** `left + right`, on `Int`. */
-  private fun plus(left: IrExpression, right: IrExpression): IrExpression =
-    callOn(intPlus, left, listOf(right), irBuiltIns.intType)
-
-  private fun assign(variable: IrVariable, value: IrExpression): IrExpression =
-    IrSyntheticSetValueImpl(irBuiltIns.unitType, variable.symbol, value)
-
-  private fun equals(left: IrExpression, right: IrExpression): IrExpression =
-    IrSyntheticCallImpl(irBuiltIns.booleanType, irBuiltIns.eqeqSymbol).apply {
-      arguments[0] = left
-      arguments[1] = right
-    }
-
-  private fun not(value: IrExpression): IrExpression =
-    IrSyntheticCallImpl(irBuiltIns.booleanType, irBuiltIns.booleanNotSymbol).apply {
-      arguments[0] = value
-    }
-
-  private fun int(value: Int): IrExpression = IrSyntheticConstImpl.int(irBuiltIns.intType, value)
+  private fun expression(template: FunctionTemplate, scope: IrDeclarationParent): IrExpression =
+    IrTemplates.expression(template, scope, context)
 
   private companion object {
     /** Kinds that hold a live JavaScript value or are no value at all. */

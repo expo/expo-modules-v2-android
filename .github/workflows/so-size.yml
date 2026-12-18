@@ -46,6 +46,8 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v4
         with:
+          # beverc is a submodule, and settings.gradle.kts includes its build.
+          submodules: true
           fetch-depth: 2
 
       - name: Set up JDK 17
