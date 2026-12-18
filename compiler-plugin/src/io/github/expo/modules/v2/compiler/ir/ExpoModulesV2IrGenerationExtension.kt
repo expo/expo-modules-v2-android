@@ -8,32 +8,31 @@ import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.jetbrains.kotlin.ir.visitors.transformChildrenVoid
 
 class ExpoModulesV2IrGenerationExtension(
+  private val services: IrServicesProvider,
   private val hints: ModuleHintScanner,
   private val packageName: String? = null,
   private val messages: MessageCollector = MessageCollector.NONE,
 ) : IrGenerationExtension {
   override fun generate(moduleFragment: IrModuleFragment, pluginContext: IrPluginContext) {
-    val symbols = SymbolFinder(pluginContext)
-    val poet = TypeDescriptorPoet(pluginContext, symbols, moduleFragment)
+    val services = services.get(pluginContext, moduleFragment)
+    val symbols = services.symbols
+    val poet = services.poet
 
     val visitors = listOf(
-      RecordCodecIrTransformer(pluginContext, symbols, poet),
-      UnionCodecIrTransformer(pluginContext, symbols, poet),
       ViewPropsIrTransformer(pluginContext, symbols, poet),
-      ExpoViewIrTransformer(pluginContext, symbols, poet),
+      ExpoViewIrTransformer(pluginContext, symbols),
       ExpoModuleIrTransformer(symbols, pluginContext, poet),
       ExpoSharedObjectIrTransformer(pluginContext, symbols, poet)
     )
     visitors.forEach(moduleFragment::acceptChildrenVoid)
     // After the codecs and definitions exist, which the index hands out.
-    ExpoTypeIndexIrTransformer(pluginContext, symbols, poet).transform(moduleFragment)
+    ExpoTypeIndexIrTransformer(pluginContext, symbols).transform(moduleFragment)
 
     val transformers = listOf(
       PropsDiffIrTransformer(pluginContext),
       ModuleDiscoveryIrTransformer(
         context = pluginContext,
         symbols = symbols,
-        poet = poet,
         scanner = hints,
         moduleFragment = moduleFragment,
         ownPackage = packageName,

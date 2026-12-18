@@ -25,6 +25,21 @@ dependencyResolutionManagement {
 
 rootProject.name = "expo-modules-v2"
 
+// --- beverc --------------------------------------------------------------------------------------
+// The compiler plugin is written with beverc (https://github.com/expo/beverc): `@Shape` classes
+// describe the FIR declarations it generates, `@Template` functions their IR bodies. beverc is not
+// published yet, so it is a git submodule built from source (`git submodule update --init`).
+// :compiler-plugin compiles with beverc's compiler plugin and bundles beverc's runtime into its jar.
+//
+// Both builds take the Kotlin release from the same `-PkotlinVersion`, and their catalogs default to
+// the same one, so the runtime beverc links against is the compiler :compiler-plugin runs in.
+includeBuild("beverc") {
+  dependencySubstitution {
+    substitute(module("beverc:compiler-plugin")).using(project(":compiler-plugin"))
+    substitute(module("beverc:beverc-runtime")).using(project(":beverc-runtime"))
+  }
+}
+
 // --- The Hermes host -----------------------------------------------------------------------------
 // `io.github.expo:hermes-test-environment` creates the `jsi::Runtime` everything here attaches to,
 // and ships the one process-wide copy of JSI. It is not released yet, so it is resolved from

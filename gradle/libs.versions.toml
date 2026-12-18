@@ -14,6 +14,8 @@ kolibri = "0.4.0"
 # https://github.com/JetBrains/kotlin
 # The oldest supported release. Every release in gradle/kotlin-versions.txt is built and tested;
 # `-PkotlinVersion=<version>` overrides this one for the whole build (see settings.gradle.kts).
+# Keep it equal to beverc's (beverc/gradle/libs.versions.toml): the compiler plugin links against
+# beverc's runtime, which is built with that catalog's Kotlin unless `-PkotlinVersion` says otherwise.
 kotlin = "2.3.21"
 
 # The desktop/no-React-Native Hermes host: it creates the `jsi::Runtime` this project attaches to,
@@ -57,6 +59,9 @@ react-native = "0.88.1"
 kotlinx-benchmark = "0.4.16"
 
 [libraries]
+# Built from the beverc submodule (see settings.gradle.kts); the version is never resolved.
+beverc-compiler-plugin = { module = "beverc:compiler-plugin" }
+beverc-runtime = { module = "beverc:beverc-runtime" }
 kolibri-runtime = { module = "io.github.expo.kolibri:runtime", version.ref = "kolibri" }
 kolibri-android = { module = "io.github.expo.kolibri:kolibri-android", version.ref = "kolibri" }
 hermes-env-runtime = { module = "io.github.expo:hermes-test-environment", version.ref = "hermes-env" }
