@@ -85,6 +85,26 @@ idea {
 
 val testArtifacts: Configuration by configurations.creating
 
+// beverc's runtime (the template and shape models, and what materializes them in FIR and IR) runs
+// inside the compiler with this plugin, and beverc is not published: its classes, and those of
+// kotlinx-serialization it reads the models with, are bundled into this plugin's jar instead of being
+// dependencies of it. The compiler provides the Kotlin standard library.
+val bundled: Configuration by configurations.creating {
+  isCanBeConsumed = false
+}
+configurations.compileOnly { extendsFrom(bundled) }
+configurations.testFixturesImplementation { extendsFrom(bundled) }
+
+tasks.jar {
+  dependsOn(bundled)
+  from(provider { bundled.map { zipTree(it) } }) {
+    exclude("META-INF/MANIFEST.MF", "META-INF/versions/**", "module-info.class")
+    // kotlinx-serialization's shrinker rules, for Android apps: nothing shrinks a compiler plugin.
+    exclude("META-INF/proguard/**", "META-INF/com.android.tools/**")
+  }
+  duplicatesStrategy = DuplicatesStrategy.EXCLUDE
+}
+
 // The runtime the box tests compile against: `io.github.expo.modules.v2.records.*`, `@Record`, the
 // TypeDescriptor hierarchy. :api never depends on :compiler-plugin, so this is not a cycle - the
 // Gradle plugin only injects the compiler jar into :api's *compile* classpath.
@@ -92,6 +112,13 @@ val recordsRuntime: Configuration by configurations.creating
 
 dependencies {
   compileOnly(libs.kotlin.compiler)
+
+  // Turns the `@Template` functions and `@Shape` classes in src/ into the models the plugin applies.
+  kotlinCompilerPluginClasspathMain(libs.beverc.compiler.plugin)
+  bundled(libs.beverc.runtime) {
+    exclude(group = "org.jetbrains.kotlin")
+    exclude(group = "org.jetbrains", module = "annotations")
+  }
 
   recordsRuntime(project(":api"))
   "boxSupportCompileOnly"(project(":api"))

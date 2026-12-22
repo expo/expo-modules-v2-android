@@ -1,7 +1,15 @@
 package io.github.expo.modules.v2.compiler.ir
 
+import beverc.Dynamic
+import beverc.callMember
+import beverc.get
+import beverc.ir.IrTemplates
+import beverc.ir.exprRef
+import beverc.ir.functionRef
+import beverc.template
 import io.github.expo.modules.v2.compiler.Identifiers
 import io.github.expo.modules.v2.compiler.PropsDiffOrigin
+import org.jetbrains.kotlin.backend.common.IrElementTransformerVoidWithContext
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrFile
@@ -10,6 +18,7 @@ import org.jetbrains.kotlin.ir.declarations.IrProperty
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.expressions.IrBlockBody
 import org.jetbrains.kotlin.ir.expressions.IrCall
+import org.jetbrains.kotlin.ir.expressions.IrConst
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrFunctionExpression
 import org.jetbrains.kotlin.ir.expressions.IrGetValue
@@ -18,15 +27,12 @@ import org.jetbrains.kotlin.ir.expressions.IrReturn
 import org.jetbrains.kotlin.ir.expressions.IrRichPropertyReference
 import org.jetbrains.kotlin.ir.expressions.IrTypeOperator
 import org.jetbrains.kotlin.ir.expressions.IrTypeOperatorCall
-import org.jetbrains.kotlin.ir.expressions.impl.IrCallImpl
-import org.jetbrains.kotlin.ir.expressions.impl.IrConstImpl
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.util.classId
 import org.jetbrains.kotlin.ir.util.functions
 import org.jetbrains.kotlin.ir.util.getPackageFragment
 import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.parentClassOrNull
-import org.jetbrains.kotlin.ir.visitors.IrElementTransformerVoid
 
 /**
  * Turns `diff.changed(CardProps::title)` and `diff.changed { title }` into `diff.changed(0)`: the
@@ -42,7 +48,7 @@ import org.jetbrains.kotlin.ir.visitors.IrElementTransformerVoid
  */
 internal class PropsDiffIrTransformer(
   private val context: IrPluginContext,
-) : IrElementTransformerVoid() {
+) : IrElementTransformerVoidWithContext() {
   /** The prop indices of each `@ViewProps` class met so far, by property. */
   private val indices = mutableMapOf<IrClass, Map<IrProperty, Int>>()
 
@@ -63,18 +69,24 @@ internal class PropsDiffIrTransformer(
     val property = unboundProperty(argument) ?: readProperty(argument) ?: return call
     val index = indexOf(property) ?: return call
 
-    val byIndex = function.parentClassOrNull!!.functions.single { it.isChangedByIndex() }
-    // At the call's own offsets: it stays in the user's code, where it keeps its line number.
-    return IrCallImpl(
-      startOffset = call.startOffset,
-      endOffset = call.endOffset,
-      type = context.irBuiltIns.booleanType,
-      symbol = byIndex.symbol,
-      origin = PropsDiffOrigin,
-    ).apply {
-      arguments[0] = diff
-      arguments[1] = IrConstImpl.int(call.startOffset, call.endOffset, context.irBuiltIns.intType, index)
+    val byIndex = functionRef(function.parentClassOrNull!!.functions.single { it.isChangedByIndex() })
+    val props = exprRef(diff)
+    val scope = currentDeclarationParent ?: return call
+    val changed = IrTemplates.expression(
+      template { -> props.get<Dynamic>().callMember<Boolean>(byIndex, index) },
+      scope,
+      context,
+      PropsDiffOrigin,
+    )
+    // At the call's own offsets: it stays in the user's code, where it keeps its line number. The
+    // receiver, the user's own expression, keeps its offsets.
+    changed.startOffset = call.startOffset
+    changed.endOffset = call.endOffset
+    (changed as? IrCall)?.arguments?.filterIsInstance<IrConst>()?.forEach { constant ->
+      constant.startOffset = call.startOffset
+      constant.endOffset = call.endOffset
     }
+    return changed
   }
 
   /** `PropsDiff.changed(prop: KProperty1<P, *>)` or `PropsDiff.changed(prop: P.() -> Any?)` */

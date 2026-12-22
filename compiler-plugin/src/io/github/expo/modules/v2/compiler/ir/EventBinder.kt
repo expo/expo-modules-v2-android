@@ -1,8 +1,17 @@
 package io.github.expo.modules.v2.compiler.ir
 
+import beverc.Dynamic
+import beverc.callMember
+import beverc.get
+import beverc.ir.IrTemplates
+import beverc.ir.exprRef
+import beverc.ir.functionRef
+import beverc.ir.typeRef
+import beverc.template
+import beverc.typeArgs
 import io.github.expo.modules.v2.compiler.EventBindingOrigin
+import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.ir.declarations.IrClass
-import org.jetbrains.kotlin.ir.expressions.IrCall
 import org.jetbrains.kotlin.ir.util.kotlinFqName
 
 /**
@@ -21,8 +30,8 @@ import org.jetbrains.kotlin.ir.util.kotlinFqName
  * the event itself.
  */
 internal class EventBinder(
+  private val context: IrPluginContext,
   private val symbols: SymbolFinder,
-  private val poet: TypeDescriptorPoet,
   private val descriptors: DescriptorFields,
 ) {
   fun bind(owner: IrClass, events: List<ExportedEvent>) {
@@ -32,21 +41,26 @@ internal class EventBinder(
       val body = field.initializer
         ?: error("@Event: ${owner.kotlinFqName}.${export.property.name} has no initializer")
 
-      val original = body.expression
-      val bind = callStatic(
-        symbols.functions.bindEvent,
-        symbols.classes.eventSupport,
-        arguments = listOf(
-          original,
-          poet.string(export.jsName),
-          descriptors.read(owner, export.payload.type),
-          poet.boolean(export.payload.buffered),
-        ),
-        returnType = original.type,
-        typeArguments = listOf(export.payload.type),
-      ) as IrCall
-      bind.origin = EventBindingOrigin
-      body.expression = bind
+      val bind = functionRef(symbols.functions.bindEvent.owner)
+      val support = exprRef(objectValue(symbols.classes.eventSupport))
+      val payload = typeRef(export.payload.type)
+      val event = exprRef(body.expression)
+      val jsName = export.jsName
+      val descriptor = exprRef(descriptors.read(owner, export.payload.type))
+      val buffered = export.payload.buffered
+      val bound = template { ->
+        support.get<Dynamic>().callMember<Dynamic>(
+          bind,
+          typeArgs(payload),
+          event.get<Dynamic>(),
+          jsName,
+          descriptor.get<Dynamic>(),
+          buffered,
+        )
+      }
+      // The origin marks the wrap for the test dumps.
+      val bindCall = IrTemplates.expression(bound, field, context, EventBindingOrigin)
+      body.expression = bindCall
     }
   }
 }

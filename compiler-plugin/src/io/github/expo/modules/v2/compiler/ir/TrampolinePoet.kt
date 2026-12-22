@@ -1,5 +1,23 @@
 package io.github.expo.modules.v2.compiler.ir
 
+import beverc.Dynamic
+import beverc.ExprRef
+import beverc.call
+import beverc.callMember
+import beverc.coerceTo
+import beverc.get
+import beverc.ir.IrTemplates
+import beverc.ir.constructorRef
+import beverc.ir.exprListRef
+import beverc.ir.exprRef
+import beverc.ir.functionRef
+import beverc.ir.typeRef
+import beverc.model.FunctionTemplate
+import beverc.run
+import beverc.set
+import beverc.spread
+import beverc.template
+import beverc.typeArgs
 import io.github.expo.modules.v2.compiler.Identifiers
 import io.github.expo.modules.v2.compiler.JSModuleKey
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
@@ -17,11 +35,8 @@ import org.jetbrains.kotlin.ir.declarations.IrValueParameter
 import org.jetbrains.kotlin.ir.declarations.IrVariable
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.expressions.IrStatementOrigin
-import org.jetbrains.kotlin.ir.expressions.IrTypeOperator
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.typeWith
-import org.jetbrains.kotlin.ir.types.classOrNull
-import org.jetbrains.kotlin.ir.types.isMarkedNullable
 import org.jetbrains.kotlin.ir.util.createDispatchReceiverParameter
 import org.jetbrains.kotlin.ir.util.defaultType
 import org.jetbrains.kotlin.ir.util.patchDeclarationParents
@@ -29,6 +44,20 @@ import org.jetbrains.kotlin.name.Name
 import org.jetbrains.kotlin.name.SpecialNames
 
 /**
+ * Writes the trampolines: the members the bridge calls by name in front of an exported function,
+ * property or constructor. They exist only in IR, so they are declared with IR builders; what they
+ * do - read the arguments, call the user's member, hand back its result - comes from beverc
+ * templates.
+ *
+ * ```
+ * fun add__trampoline$ExpoModulesV2(p0: Int, payloadLength: Int): Int {
+ *   val args = Trampoline.arguments(payloadLength)
+ *   var v1: List<String>
+ *   try { v1 = args.next<List<String>>(type$0) } finally { args.finish() }
+ *   return Trampoline.writeResult(this.add(p0, v1), type$1)
+ * }
+ * ```
+ *
  * @param descriptors A trampoline body runs on every call, so an allocating descriptor is hoisted
  * into a static field of the module class - a `TypeDescriptor` says nothing about the module
  * instance. Shared with everything else that hoists descriptors into the same class, so the fields
@@ -37,10 +66,12 @@ import org.jetbrains.kotlin.name.SpecialNames
 internal class TrampolinePoet(
   private val context: IrPluginContext,
   private val symbols: SymbolFinder,
-  private val poet: TypeDescriptorPoet,
   private val descriptors: DescriptorFields,
 ) {
   private val irBuiltIns = context.irBuiltIns
+
+  private val trampolineObject get() = exprRef(objectValue(symbols.classes.trampoline))
+  private val bridgeObject get() = exprRef(objectValue(symbols.classes.bridge))
 
   fun functionTrampoline(
     moduleClass: IrClass,
@@ -56,22 +87,7 @@ internal class TrampolinePoet(
       name,
       if (isAsync) irBuiltIns.unitType else returnTypeOf(result),
     )
-    val slots = arguments.filter { !it.buffered }.map { plan ->
-      trampoline.addValueParameter(
-        Name.identifier("p${arguments.indexOf(plan)}"),
-        plan.jniType,
-        IrDeclarationOrigin.DEFINED,
-      )
-    }
-    val payloadLength = if (arguments.any { it.buffered }) {
-      trampoline.addValueParameter(
-        Name.identifier("payloadLength"),
-        irBuiltIns.intType,
-        IrDeclarationOrigin.DEFINED,
-      )
-    } else {
-      null
-    }
+    val (slots, payloadLength) = addArgumentParameters(trampoline, arguments)
     // Last, after payloadLength - the order `HostFunctionSpec::functionSignature` builds.
     val handle = if (isAsync) {
       trampoline.addValueParameter(
@@ -84,26 +100,16 @@ internal class TrampolinePoet(
     }
 
     val statements = mutableListOf<IrStatement>()
-    val locals = readBufferedArguments(moduleClass, trampoline, arguments, payloadLength, statements)
+    val callArguments = argumentsInOrder(moduleClass, trampoline, arguments, slots, payloadLength, statements)
 
-    // Rebuild the declared order: a buffered argument comes from its local, the rest from their slots.
-    var nextSlot = 0
-    val callArguments = arguments.map { plan ->
-      if (plan.buffered) {
-        locals.getValue(plan).get()
-      } else {
-        fromSlot(moduleClass, slots[nextSlot++], plan)
-      }
-    }
-
-    val call = callOn(
-      target.symbol,
-      receiver = trampoline.thisReceiver().get(),
-      arguments = callArguments,
-      returnType = target.returnType,
+    val self = exprRef(trampoline.thisReceiver())
+    val targetFunction = functionRef(target)
+    val call = expression(
+      template { -> self.get<Dynamic>().callMember<Dynamic>(targetFunction, *callArguments.spread<Any?>()) },
+      trampoline,
     )
     if (handle != null && returnsPromise) {
-      statements += subscribeToPromise(moduleClass, handle, call, result)
+      statements += subscribeToPromise(moduleClass, trampoline, handle, call, result)
     } else if (handle != null) {
       statements += startCoroutine(moduleClass, trampoline, handle, call, result)
     } else {
@@ -124,19 +130,23 @@ internal class TrampolinePoet(
    */
   private fun subscribeToPromise(
     moduleClass: IrClass,
+    trampoline: IrSimpleFunction,
     handle: IrValueParameter,
     call: IrExpression,
     result: ValuePlan,
-  ): IrExpression =
-    callOn(
-      symbols.functions.promiseSubscribeTo,
-      receiver = handle.get(),
-      arguments = listOf(
-        call,
-        descriptors.read(moduleClass, result.type),
-        poet.boolean(result.buffered),
-      ),
+  ): IrExpression {
+    val promise = exprRef(handle)
+    val subscribeTo = functionRef(symbols.functions.promiseSubscribeTo.owner)
+    val returned = exprRef(call)
+    val descriptor = exprRef(descriptors.read(moduleClass, result.type))
+    val buffered = result.buffered
+    return expression(
+      template { ->
+        promise.get<Dynamic>().callMember<Dynamic>(subscribeTo, returned.get<Dynamic>(), descriptor.get<Dynamic>(), buffered)
+      },
+      trampoline,
     )
+  }
 
   /**
    * `handle.launch(<descriptor>, <buffered>) { <call> }` - the async half for a `suspend` export.
@@ -146,9 +156,10 @@ internal class TrampolinePoet(
    * may resume on another thread entirely.
    *
    * The block is a real `suspend` lambda - an [IrFunctionExpressionImpl] over a function with
-   * `isSuspend = true`. `IrGenerationExtension` runs before the JVM backend's coroutine lowering,
-   * so the state machine is built for us. Its result type is `Any?`, so a primitive return boxes
-   * here and `PromiseHandle` converts it with the descriptor it was handed.
+   * `isSuspend = true`, built here: a template has no suspend lambdas. `IrGenerationExtension` runs
+   * before the JVM backend's coroutine lowering, so the state machine is built for us. Its result
+   * type is `Any?`, so a primitive return boxes here and `PromiseHandle` converts it with the
+   * descriptor it was handed.
    */
   private fun startCoroutine(
     moduleClass: IrClass,
@@ -157,7 +168,7 @@ internal class TrampolinePoet(
     call: IrExpression,
     result: ValuePlan,
   ): IrExpression {
-    val block = context.irFactory.buildSyntheticFun {
+    val function = context.irFactory.buildSyntheticFun {
       name = SpecialNames.ANONYMOUS
       returnType = irBuiltIns.anyNType
       visibility = DescriptorVisibilities.LOCAL
@@ -170,19 +181,21 @@ internal class TrampolinePoet(
         this.statements += IrSyntheticReturnImpl(irBuiltIns.nothingType, symbol, call)
       }
     }
-
-    return callOn(
-      symbols.functions.promiseLaunch,
-      receiver = handle.get(),
-      arguments = listOf(
-        descriptors.read(moduleClass, result.type),
-        poet.boolean(result.buffered),
-        IrSyntheticFunctionExpressionImpl(
-          irBuiltIns.suspendFunctionN(0).typeWith(irBuiltIns.anyNType),
-          block,
-          IrStatementOrigin.LAMBDA,
-        ),
+    val block = exprRef(
+      IrSyntheticFunctionExpressionImpl(
+        irBuiltIns.suspendFunctionN(0).typeWith(irBuiltIns.anyNType),
+        function,
+        IrStatementOrigin.LAMBDA,
       ),
+    )
+
+    val promise = exprRef(handle)
+    val launch = functionRef(symbols.functions.promiseLaunch.owner)
+    val descriptor = exprRef(descriptors.read(moduleClass, result.type))
+    val buffered = result.buffered
+    return expression(
+      template { -> promise.get<Dynamic>().callMember<Dynamic>(launch, descriptor.get<Dynamic>(), buffered, block.get<Dynamic>()) },
+      owner,
     )
   }
 
@@ -198,42 +211,15 @@ internal class TrampolinePoet(
       sharedClass.defaultType,
       isStatic = true,
     )
-    val slots = arguments.filter { !it.buffered }.map { plan ->
-      trampoline.addValueParameter(
-        Name.identifier("p${arguments.indexOf(plan)}"),
-        plan.jniType,
-        IrDeclarationOrigin.DEFINED,
-      )
-    }
-    val payloadLength = if (arguments.any { it.buffered }) {
-      trampoline.addValueParameter(
-        Name.identifier("payloadLength"),
-        irBuiltIns.intType,
-        IrDeclarationOrigin.DEFINED,
-      )
-    } else {
-      null
-    }
+    val (slots, payloadLength) = addArgumentParameters(trampoline, arguments)
 
     val statements = mutableListOf<IrStatement>()
-    val locals = readBufferedArguments(
-      sharedClass, trampoline, arguments, payloadLength, statements,
-    )
+    val callArguments = argumentsInOrder(sharedClass, trampoline, arguments, slots, payloadLength, statements)
 
-    // Rebuild the declared order: a buffered argument comes from its local, the rest from their slots.
-    var nextSlot = 0
-    val callArguments = arguments.map { plan ->
-      if (plan.buffered) {
-        locals.getValue(plan).get()
-      } else {
-        fromSlot(sharedClass, slots[nextSlot++], plan)
-      }
-    }
-
-    statements += IrSyntheticReturnImpl(
-      type = irBuiltIns.nothingType,
-      returnTargetSymbol = trampoline.symbol,
-      value = newInstance(constructor.symbol, callArguments, sharedClass.defaultType),
+    val newInstance = constructorRef(constructor)
+    statements += returning(
+      trampoline,
+      expression(template { -> newInstance.call<Dynamic>(*callArguments.spread<Any?>()) }, trampoline),
     )
 
     trampoline.body = context.irFactory.createSyntheticBlockBody().apply {
@@ -250,11 +236,9 @@ internal class TrampolinePoet(
     plan: ValuePlan,
   ): IrSimpleFunction {
     val getter = declare(moduleClass, name, returnTypeOf(plan))
-    val read = callOn(
-      requireNotNull(property.getter).symbol,
-      receiver = getter.thisReceiver().get(),
-      returnType = requireNotNull(property.getter).returnType,
-    )
+    val self = exprRef(getter.thisReceiver())
+    val get = functionRef(requireNotNull(property.getter))
+    val read = expression(template { -> self.get<Dynamic>().callMember<Dynamic>(get) }, getter)
     val statements = mutableListOf<IrStatement>()
     finishWithResult(moduleClass, getter, read, plan, statements)
 
@@ -280,20 +264,15 @@ internal class TrampolinePoet(
 
     val statements = mutableListOf<IrStatement>()
     val value = if (plan.buffered) {
-      val locals = readBufferedArguments(
-        moduleClass, setter, listOf(plan), parameter, statements,
-      )
-      locals.getValue(plan).get()
+      val locals = readBufferedArguments(moduleClass, setter, listOf(plan), parameter, statements)
+      exprRef(locals.getValue(plan))
     } else {
-      fromSlot(moduleClass, parameter, plan)
+      exprRef(fromSlot(moduleClass, setter, parameter, plan))
     }
 
-    statements += callOn(
-      requireNotNull(property.setter).symbol,
-      receiver = setter.thisReceiver().get(),
-      arguments = listOf(value),
-      returnType = irBuiltIns.unitType,
-    )
+    val self = exprRef(setter.thisReceiver())
+    val set = functionRef(requireNotNull(property.setter))
+    statements += expression(template { -> self.get<Dynamic>().callMember<Unit>(set, value.get<Dynamic>()) }, setter)
 
     setter.body = context.irFactory.createSyntheticBlockBody().apply {
       this.statements += statements
@@ -324,6 +303,52 @@ internal class TrampolinePoet(
     return function
   }
 
+  /** A JNI slot per unbuffered argument, `p<index>`, then `payloadLength` when any argument is buffered. */
+  private fun addArgumentParameters(
+    trampoline: IrSimpleFunction,
+    arguments: List<ValuePlan>,
+  ): Pair<List<IrValueParameter>, IrValueParameter?> {
+    val slots = arguments.filter { !it.buffered }.map { plan ->
+      trampoline.addValueParameter(
+        Name.identifier("p${arguments.indexOf(plan)}"),
+        plan.jniType,
+        IrDeclarationOrigin.DEFINED,
+      )
+    }
+    val payloadLength = if (arguments.any { it.buffered }) {
+      trampoline.addValueParameter(Name.identifier("payloadLength"), irBuiltIns.intType, IrDeclarationOrigin.DEFINED)
+    } else {
+      null
+    }
+    return slots to payloadLength
+  }
+
+  /**
+   * The arguments of the user's member, in its declared order: a buffered argument from the local
+   * [readBufferedArguments] fills, the rest from their slots.
+   */
+  private fun argumentsInOrder(
+    owner: IrClass,
+    trampoline: IrSimpleFunction,
+    arguments: List<ValuePlan>,
+    slots: List<IrValueParameter>,
+    payloadLength: IrValueParameter?,
+    statements: MutableList<IrStatement>,
+  ) = run {
+    val locals = readBufferedArguments(owner, trampoline, arguments, payloadLength, statements)
+    var nextSlot = 0
+    exprListRef(
+      arguments.map { plan ->
+        if (plan.buffered) {
+          val local = exprRef(locals.getValue(plan))
+          expression(template { -> local.get<Dynamic>() }, trampoline)
+        } else {
+          fromSlot(owner, trampoline, slots[nextSlot++], plan)
+        }
+      },
+    )
+  }
+
   private fun returnTypeOf(plan: ValuePlan): IrType =
     if (plan.buffered) irBuiltIns.intType else plan.jniType
 
@@ -332,6 +357,9 @@ internal class TrampolinePoet(
    *
    * The reads happen in declared order, which is the order the payload was written in. `finish` has
    * to run even when a read throws: a half-consumed payload must not leave references behind.
+   *
+   * The locals are declared here, not in the template: the call after the `try` reads them, from a
+   * template of its own.
    */
   private fun readBufferedArguments(
     moduleClass: IrClass,
@@ -344,27 +372,30 @@ internal class TrampolinePoet(
     if (buffered.isEmpty()) {
       return emptyMap()
     }
-    val length = requireNotNull(payloadLength) {
-      "a buffered value needs a payloadLength parameter"
-    }
+    val length = exprRef(
+      requireNotNull(payloadLength) {
+        "a buffered value needs a payloadLength parameter"
+      },
+    )
 
-    val args = buildSyntheticVariable(
+    val trampoline = trampolineObject
+    val arguments = functionRef(symbols.functions.arguments.owner)
+    val argsVariable = buildSyntheticVariable(
       parent = owner,
       origin = IrDeclarationOrigin.DEFINED,
       name = Name.identifier("args"),
       type = symbols.classes.trampolineArguments.owner.defaultType,
     ).apply {
-      initializer = callStatic(
-        symbols.functions.arguments,
-        symbols.classes.trampoline,
-        listOf(length.get()),
-        returnType = symbols.classes.trampolineArguments.owner.defaultType,
+      initializer = expression(
+        template { -> trampoline.get<Dynamic>().callMember<Dynamic>(arguments, length.get<Int>()) },
+        owner,
       )
     }
-    statements += args
+    statements += argsVariable
+    val args = exprRef(argsVariable)
 
     val locals = LinkedHashMap<ValuePlan, IrVariable>()
-    val reads = mutableListOf<IrStatement>()
+    val reads = mutableListOf<IrExpression>()
     for (plan in buffered) {
       val local = buildSyntheticVariable(
         parent = owner,
@@ -375,16 +406,24 @@ internal class TrampolinePoet(
       )
       locals[plan] = local
       statements += local
-      reads += IrSyntheticSetValueImpl(
-        irBuiltIns.unitType, local.symbol,
-        readFromBuffer(moduleClass, args, plan),
-      )
+      val variable = exprRef(local)
+      val read = exprRef(readFromBuffer(moduleClass, owner, args, plan))
+      reads += expression(template { -> variable.set(read.get<Dynamic>()) }, owner)
     }
 
-    statements += IrSyntheticTryImpl(irBuiltIns.unitType).apply {
-      tryResult = IrSyntheticBlockImpl(irBuiltIns.unitType, statements = reads)
-      finallyExpression = callOn(symbols.functions.finish, args.get(), returnType = irBuiltIns.unitType)
-    }
+    val readAll = exprListRef(reads)
+    val finish = functionRef(symbols.functions.finish.owner)
+    statements += IrTemplates.statements(
+      template { ->
+        try {
+          readAll.run()
+        } finally {
+          args.get<Dynamic>().callMember<Unit>(finish)
+        }
+      },
+      owner,
+      context,
+    )
     return locals
   }
 
@@ -394,41 +433,43 @@ internal class TrampolinePoet(
    */
   private fun readFromBuffer(
     moduleClass: IrClass,
-    args: IrVariable,
+    owner: IrSimpleFunction,
+    args: ExprRef,
     plan: ValuePlan,
   ): IrExpression {
+    val type = typeRef(plan.type)
     plan.bufferReader?.let { name ->
-      val reader = symbols.functions.argumentsReader(name)
-      return coerce(
-        callOn(reader, args.get(), returnType = reader.owner.returnType),
-        plan.type,
-      )
+      val reader = functionRef(symbols.functions.argumentsReader(name).owner)
+      return expression(template { -> args.get<Dynamic>().callMember<Dynamic>(reader).coerceTo(type) }, owner)
     }
-    return callOn(
-      symbols.functions.next,
-      args.get(),
-      arguments = listOf(descriptors.read(moduleClass, plan.type)),
-      returnType = plan.type,
-      typeArguments = listOf(plan.type),
+    val next = functionRef(symbols.functions.next.owner)
+    val descriptor = exprRef(descriptors.read(moduleClass, plan.type))
+    return expression(
+      template { -> args.get<Dynamic>().callMember<Dynamic>(next, typeArgs(type), descriptor.get<Dynamic>()) },
+      owner,
     )
   }
 
   /** A value that kept its JNI slot, converted to what the user's declaration says. */
   private fun fromSlot(
     moduleClass: IrClass,
+    owner: IrSimpleFunction,
     parameter: IrValueParameter,
     plan: ValuePlan,
   ): IrExpression {
+    val value = exprRef(parameter)
+    val type = typeRef(plan.type)
     if (plan.passthrough) {
-      return coerce(parameter.get(), plan.type)
+      return expression(template { -> value.get<Dynamic>().coerceTo(type) }, owner)
     }
-    return coerce(
-      callStatic(
-        symbols.functions.fromJni,
-        symbols.classes.bridge,
-        listOf(parameter.get(), descriptors.read(moduleClass, plan.type)),
-      ),
-      plan.type,
+    val bridge = bridgeObject
+    val fromJni = functionRef(symbols.functions.fromJni.owner)
+    val descriptor = exprRef(descriptors.read(moduleClass, plan.type))
+    return expression(
+      template { ->
+        bridge.get<Dynamic>().callMember<Dynamic>(fromJni, value.get<Dynamic>(), descriptor.get<Dynamic>()).coerceTo(type)
+      },
+      owner,
     )
   }
 
@@ -445,41 +486,38 @@ internal class TrampolinePoet(
       return
     }
 
+    val value = exprRef(call)
+    val jniType = typeRef(plan.jniType)
     val result = when {
-      plan.buffered -> callStatic(
-        symbols.functions.writeResult,
-        symbols.classes.trampoline,
-        listOf(call, descriptors.read(moduleClass, plan.type)),
-        returnType = irBuiltIns.intType,
-      )
-      plan.passthrough -> coerce(call, plan.jniType)
-      else -> coerce(
-        callStatic(
-          symbols.functions.toJni,
-          symbols.classes.bridge,
-          listOf(call, descriptors.read(moduleClass, plan.type)),
-        ),
-        plan.jniType,
-      )
+      plan.buffered -> {
+        val trampoline = trampolineObject
+        val writeResult = functionRef(symbols.functions.writeResult.owner)
+        val descriptor = exprRef(descriptors.read(moduleClass, plan.type))
+        template { ->
+          trampoline.get<Dynamic>().callMember<Int>(writeResult, value.get<Dynamic>(), descriptor.get<Dynamic>())
+        }
+      }
+
+      plan.passthrough -> template { -> value.get<Dynamic>().coerceTo(jniType) }
+
+      else -> {
+        val bridge = bridgeObject
+        val toJni = functionRef(symbols.functions.toJni.owner)
+        val descriptor = exprRef(descriptors.read(moduleClass, plan.type))
+        template { ->
+          bridge.get<Dynamic>().callMember<Dynamic>(toJni, value.get<Dynamic>(), descriptor.get<Dynamic>()).coerceTo(jniType)
+        }
+      }
     }
-    statements += IrSyntheticReturnImpl(irBuiltIns.nothingType, owner.symbol, result)
+    statements += returning(owner, expression(result, owner))
   }
+
+  private fun returning(function: IrSimpleFunction, value: IrExpression): IrStatement =
+    IrSyntheticReturnImpl(irBuiltIns.nothingType, function.symbol, value)
+
+  private fun expression(template: FunctionTemplate, scope: IrSimpleFunction): IrExpression =
+    IrTemplates.expression(template, scope, context)
 
   private fun IrSimpleFunction.thisReceiver(): IrValueParameter =
     parameters.single { it.kind == IrParameterKind.DispatchReceiver }
-
-  /**
-   * A cast to [target], emitted only when the expression is not already that exact type - which is
-   * the normal case for a `Bridge` result (`Any?`) and for a nullable slot feeding a non-null
-   * declaration.
-   */
-  private fun coerce(value: IrExpression, target: IrType): IrExpression {
-    val source = value.type
-    if (source.classOrNull == target.classOrNull &&
-      source.isMarkedNullable() == target.isMarkedNullable()
-    ) {
-      return value
-    }
-    return IrSyntheticTypeOperatorCallImpl(target, IrTypeOperator.CAST, target, value)
-  }
 }

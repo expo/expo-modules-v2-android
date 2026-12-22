@@ -1,5 +1,18 @@
 package io.github.expo.modules.v2.compiler.ir
 
+import beverc.Dynamic
+import beverc.call
+import beverc.get
+import beverc.ir.constructorRef
+import beverc.ir.exprListRef
+import beverc.ir.exprRef
+import beverc.ir.functionRef
+import beverc.ir.typeRef
+import beverc.javaClass
+import beverc.model.FunctionTemplate
+import beverc.spread
+import beverc.template
+import beverc.typeArgs
 import io.github.expo.modules.v2.compiler.Identifiers
 import io.github.expo.modules.v2.compiler.JSModuleKey
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
@@ -7,7 +20,6 @@ import org.jetbrains.kotlin.ir.IrElement
 import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrParameterKind
 import org.jetbrains.kotlin.ir.expressions.IrConstructorCall
-import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.util.constructors
 import org.jetbrains.kotlin.ir.util.defaultType
 import org.jetbrains.kotlin.ir.util.getAnnotation
@@ -39,14 +51,13 @@ internal class ExpoModuleIrTransformer(
   private val context: IrPluginContext,
   private val poet: TypeDescriptorPoet,
 ) : IrVisitorVoid() {
-  private val irBuiltIns = context.irBuiltIns
   private val policy = TransportPolicy(context, symbols)
   private val members = ExportedMembers(policy)
   private val sharedClasses = SharedClassExports(policy)
   private val descriptors = DescriptorFields(context, symbols, poet, JSModuleKey, isStatic = true)
-  private val trampolines = ExportedTrampolines(context, symbols, poet, descriptors)
-  private val events = EventBinder(symbols, poet, descriptors)
-  private val definition = ModuleDefinitionPoet(context, symbols, poet, descriptors)
+  private val trampolines = ExportedTrampolines(context, symbols, descriptors)
+  private val events = EventBinder(context, symbols, descriptors)
+  private val definition = ModuleDefinitionPoet(context, descriptors)
 
   override fun visitElement(element: IrElement) {
     element.acceptChildrenVoid(this)
@@ -67,25 +78,16 @@ internal class ExpoModuleIrTransformer(
     trampolines.generate(declaration, exported)
     events.bind(declaration, exported.filterIsInstance<ExportedEvent>())
 
+    val moduleType = typeRef(declaration.defaultType)
+    val jsName = jsNameOf(declaration, annotation)
     context.fillDefinitionConstructor(
       definitionObject,
       symbols.constructors.moduleDefinition,
-      arguments = listOf(poet.javaClass(declaration.defaultType), poet.string(jsNameOf(declaration, annotation))),
+      arguments = listOf(template { -> moduleType.javaClass() }, template { -> jsName }),
       superTypeArguments = listOf(declaration.defaultType),
     )
-    context.fillReturning(
-      definitionObject.definitionFunction(Identifiers.Names.CREATE_MODULE),
-      createModule(declaration),
-    )
-    context.fillReturning(
-      definitionObject.definitionFunction(Identifiers.Names.VIEWS),
-      symbols.definitionList(
-        irBuiltIns,
-        symbols.classes.viewDefinition.owner,
-        viewsOf(declaration, annotation),
-        Identifiers.Names.VIEW_DEFINITION_OBJECT,
-      ),
-    )
+    definitionObject.definitionFunction(Identifiers.Names.CREATE_MODULE).fillBody(createModule(declaration), context)
+    definitionObject.definitionFunction(Identifiers.Names.VIEWS).fillBody(views(declaration, annotation), context)
     definition.fill(
       define = definitionObject.definitionFunction(Identifiers.Names.DEFINE),
       owner = declaration,
@@ -95,14 +97,28 @@ internal class ExpoModuleIrTransformer(
   }
 
   /** The object itself, or a call to the no-argument constructor the frontend made sure of. */
-  private fun createModule(moduleClass: IrClass): IrExpression {
+  private fun createModule(moduleClass: IrClass): FunctionTemplate {
     if (moduleClass.isObject) {
-      return objectValue(moduleClass.symbol)
+      val module = exprRef(objectValue(moduleClass.symbol))
+      return template { -> module.get<Dynamic>() }
     }
     val constructor = moduleClass.constructors.firstOrNull { constructor ->
       constructor.parameters.none { it.kind == IrParameterKind.Regular && it.defaultValue == null }
     } ?: error("@ExpoModule ${moduleClass.kotlinFqName} has no no-argument constructor")
-    return newInstance(constructor.symbol, emptyList(), moduleClass.defaultType)
+    val newModule = constructorRef(constructor)
+    return template { -> newModule.call<Dynamic>() }
+  }
+
+  /** `listOf<ViewDefinition>(CardView.ViewDefinition$ExpoModulesV2, ...)`: the definitions of the module's views. */
+  private fun views(moduleClass: IrClass, annotation: IrConstructorCall): FunctionTemplate {
+    val listOf = functionRef(symbols.functions.listOf.owner)
+    val viewDefinition = typeRef(symbols.classes.viewDefinition.owner.defaultType)
+    val definitions = exprListRef(
+      viewsOf(moduleClass, annotation).map { view ->
+        objectValue(symbols.definitionObject(view, Identifiers.Names.VIEW_DEFINITION_OBJECT))
+      },
+    )
+    return template { -> listOf.call<Dynamic>(typeArgs(viewDefinition), *definitions.spread<Any?>()) }
   }
 
   private fun jsNameOf(moduleClass: IrClass, annotation: IrConstructorCall): String =
