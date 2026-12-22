@@ -5,8 +5,10 @@ import io.github.expo.modules.v2.ExpoSharedObject
 import io.github.expo.modules.v2.JS
 import io.github.expo.modules.v2.JavaScriptException
 import io.github.expo.modules.v2.Module
+import io.github.expo.modules.v2.Record
 import io.github.expo.modules.v2.SharedObject
 import io.github.expo.modules.v2.async.Promise
+import io.github.expo.modules.v2.jsi.JavaScriptObject
 import io.github.expo.modules.v2.moduleDefinitionOf
 import io.github.expo.modules.v2.testsupport.ExpoHermes
 import io.github.expo.modules.v2.testsupport.HermesRuntime
@@ -30,6 +32,13 @@ private class Ticker @JS constructor(private val start: Int) : SharedObject() {
     repeat(times) { onTick(start + it) }
   }
 }
+
+@Record
+private data class Progress(
+  val loaded: Int,
+  val label: String?,
+  val parts: List<Double>,
+) : io.github.expo.modules.v2.records.Record
 
 @ExpoModule(classes = [Ticker::class])
 private class Callbacks : Module() {
@@ -173,9 +182,39 @@ private class Callbacks : Module() {
     storedSuspend = callback
   }
 
+  @JS
+  fun records(callback: (Progress, Progress?) -> Progress): Progress =
+    callback(Progress(1, "one", listOf(0.5, 1.5)), null)
+
+  @JS
+  suspend fun awaitingRecord(callback: suspend (Progress) -> Progress): Progress =
+    callback(Progress(2, "zażółć", emptyList()))
+
+  @JS
+  fun mixed(callback: (Long, Boolean, Map<String, Int>, Any?) -> Any?): String =
+    callback(1L shl 40, true, mapOf("a" to 1), listOf(1, "b", null)).toString()
+
+  /** The text is longer than the bridge buffer whichever way it crosses. */
+  @JS
+  fun long(callback: (String) -> String): Int = callback("ż".repeat(LONG)).length
+
+  /** The object is a live handle, so none of the arguments can use the buffer. */
+  @JS
+  fun handles(target: JavaScriptObject, callback: (JavaScriptObject, Int) -> String): String = callback(target, 3)
+
+  @JS
+  fun ticker(value: Ticker, callback: (Ticker) -> Ticker): Boolean = callback(value) === value
+
+  /** Calls [callback] on the way out of a call that has arguments and a result of its own. */
+  @JS
+  fun around(text: String, progress: Progress, callback: (String) -> Progress): List<Progress> =
+    listOf(progress, callback(text), progress)
+
   /** Calls the stored lambda from Kotlin, outside any export: nothing cancels it but its own caller. */
   suspend fun callStoredSuspend(): Int = checkNotNull(storedSuspend)()
 }
+
+private const val LONG = 5_000_000
 
 class FunctionArgumentsTest {
   companion object {
@@ -220,6 +259,78 @@ class FunctionArgumentsTest {
     )
     assertEquals("6", runtime.evaluateAsString("expo.modules.Callbacks.lists((l) => l.reduce((a, b) => a + b, 0))"))
     assertEquals("42", runtime.evaluateAsString("expo.modules.Callbacks.noArguments(() => 42)"))
+  }
+
+  @Test
+  fun `records cross in both directions`() = withCallbacks { runtime, _ ->
+    assertEquals(
+      """{"loaded":2,"label":null,"parts":[0.5,1.5,1]}""",
+      runtime.evaluateAsString(
+        "JSON.stringify(expo.modules.Callbacks.records((a, b) => " +
+          "({ loaded: a.loaded + 1, label: b, parts: [...a.parts, a.label.length === 3 ? 1 : 0] })))",
+      ),
+    )
+    runtime.evaluate("globalThis.record = null")
+    runtime.evaluate(
+      "expo.modules.Callbacks.awaitingRecord(async (p) => { await null; return { ...p, parts: [p.loaded] }; })" +
+        ".then((r) => { globalThis.record = JSON.stringify(r); })",
+    )
+    assertEquals("""{"loaded":2,"label":"zażółć","parts":[2]}""", runtime.awaitSettled("globalThis.record"))
+  }
+
+  @Test
+  fun `a record that lacks a field is an error the caller sees`() = withCallbacks { runtime, _ ->
+    val message = runtime.evaluateAsString(
+      "(() => { try { expo.modules.Callbacks.records(() => ({ loaded: 1 })); return 'no-throw'; } catch (e) { return e.message; } })()",
+    )
+    assertTrue("'parts'" in message, "unexpected message: $message")
+  }
+
+  @Test
+  fun `arguments of different kinds keep their order`() = withCallbacks { runtime, _ ->
+    assertEquals(
+      """[1.099511627776E12, true, {"a":1}, [1,"b",null]]""",
+      runtime.evaluateAsString(
+        "expo.modules.Callbacks.mixed((n, flag, map, any) => [n, flag, JSON.stringify(map), JSON.stringify(any)])",
+      ),
+    )
+  }
+
+  @Test
+  fun `an argument and a result too long for the buffer still cross`() = withCallbacks { runtime, _ ->
+    assertEquals("5000000", runtime.evaluateAsString("String(expo.modules.Callbacks.long((s) => s))"))
+    assertEquals("1", runtime.evaluateAsString("String(expo.modules.Callbacks.long((s) => s.length === 5000000 ? 'a' : ''))"))
+  }
+
+  @Test
+  fun `live objects cross as handles`() = withCallbacks { runtime, _ ->
+    assertEquals("x3", runtime.evaluateAsString("expo.modules.Callbacks.handles({ name: 'x' }, (o, n) => o.name + n)"))
+    assertEquals(
+      "true",
+      runtime.evaluateAsString("String(expo.modules.Callbacks.ticker(new expo.modules.Callbacks.Ticker(1), (t) => t))"),
+    )
+  }
+
+  @Test
+  fun `a function may call an export that uses the buffer too`() = withCallbacks { runtime, _ ->
+    assertEquals(
+      """[7,3,7]|ab""",
+      runtime.evaluateAsString(
+        """
+        (() => {
+          const { around, records, fire, store } = expo.modules.Callbacks;
+          let seen = '';
+          const own = { loaded: 7, label: 'own', parts: [1, 2, 3] };
+          const out = around('ab', own, (text) => {
+            const inner = records((p) => ({ ...p, loaded: p.loaded + 2 }));
+            seen = text;
+            return inner;
+          });
+          return JSON.stringify(out.map((p) => p.loaded)) + '|' + seen;
+        })()
+        """.trimIndent(),
+      ),
+    )
   }
 
   @Test
