@@ -101,7 +101,9 @@ namespace expo::modules::v2 {
         call.method,
         call.args
       );
-      rethrowPendingAsJSError(call.rt, call.env);
+      if (call.env->ExceptionCheck()) [[unlikely]] {
+        return facebook::jsi::Value::null();
+      }
       return facebook::jsi::Value(result != 0);
     }
 
@@ -112,7 +114,9 @@ namespace expo::modules::v2 {
         call.method,
         call.args
       );
-      rethrowPendingAsJSError(call.rt, call.env);
+      if (call.env->ExceptionCheck()) [[unlikely]] {
+        return facebook::jsi::Value::null();
+      }
       return facebook::jsi::Value(static_cast<double>(result));
     }
 
@@ -123,7 +127,9 @@ namespace expo::modules::v2 {
         call.method,
         call.args
       );
-      rethrowPendingAsJSError(call.rt, call.env);
+      if (call.env->ExceptionCheck()) [[unlikely]] {
+        return facebook::jsi::Value::null();
+      }
       return facebook::jsi::Value(static_cast<double>(result));
     }
 
@@ -134,7 +140,9 @@ namespace expo::modules::v2 {
         call.method,
         call.args
       );
-      rethrowPendingAsJSError(call.rt, call.env);
+      if (call.env->ExceptionCheck()) [[unlikely]] {
+        return facebook::jsi::Value::null();
+      }
       return facebook::jsi::Value(result);
     }
 
@@ -145,13 +153,17 @@ namespace expo::modules::v2 {
         call.method,
         call.args
       );
-      rethrowPendingAsJSError(call.rt, call.env);
+      if (call.env->ExceptionCheck()) [[unlikely]] {
+        return facebook::jsi::Value::null();
+      }
       return facebook::jsi::Value(result);
     }
 
     facebook::jsi::Value callVoid(const JniMethodCall& call) {
       call.env->CallNonvirtualVoidMethodA(call.receiver, call.declaringClass, call.method, call.args);
-      rethrowPendingAsJSError(call.rt, call.env);
+      if (call.env->ExceptionCheck()) [[unlikely]] {
+        return facebook::jsi::Value::null();
+      }
       return facebook::jsi::Value::undefined();
     }
 
@@ -160,7 +172,9 @@ namespace expo::modules::v2 {
         call.env,
         call.env->CallNonvirtualObjectMethodA(call.receiver, call.declaringClass, call.method, call.args)
       );
-      rethrowPendingAsJSError(call.rt, call.env);
+      if (call.env->ExceptionCheck()) [[unlikely]] {
+        return facebook::jsi::Value::null();
+      }
       return decodeFromJni(
         call.env,
         call.rt,
@@ -174,7 +188,9 @@ namespace expo::modules::v2 {
         call.env,
         call.env->CallStaticObjectMethodA(call.declaringClass, call.method, call.args)
       );
-      rethrowPendingAsJSError(call.rt, call.env);
+      if (call.env->ExceptionCheck()) [[unlikely]] {
+        return facebook::jsi::Value::null();
+      }
       return decodeFromJni(
         call.env,
         call.rt,
@@ -190,7 +206,9 @@ namespace expo::modules::v2 {
         call.method,
         call.args
       );
-      rethrowPendingAsJSError(call.rt, call.env);
+      if (call.env->ExceptionCheck()) [[unlikely]] {
+        return facebook::jsi::Value::null();
+      }
 
       if (written == JTrampoline::kOverflowArgumentsSentinel) [[unlikely]] {
         const kolibri::Ref<> result = JTrampoline::takeOverflowResult(call.env);
@@ -558,10 +576,24 @@ namespace expo::modules::v2 {
         // A trampoline that throws before the body starts, such as on an argument it cannot
         // convert, rejects the promise the way the body would have.
         if (const auto details = JThrowableHelper::takePending(env)) {
-          state->reject(rt, id, details->code, details->message, details->stack);
+          state->reject(
+            rt,
+            env,
+            id,
+            static_cast<jstring>(details->code.get()),
+            static_cast<jstring>(details->message.get()),
+            static_cast<jstring>(details->stack.get())
+          );
         }
       } catch (const std::exception& e) {
-        state->reject(rt, id, "ERR_TRAMPOLINE", e.what(), "");
+        state->rejectWithValue(
+          id,
+          createNativeError(
+            rt,
+            facebook::jsi::String::createFromAscii(rt, "ERR_TRAMPOLINE"),
+            facebook::jsi::String::createFromUtf8(rt, e.what())
+          )
+        );
       }
 
       // A body that settled without suspending has delivered its outcome before the trampoline

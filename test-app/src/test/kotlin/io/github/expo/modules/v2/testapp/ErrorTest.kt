@@ -32,8 +32,42 @@ private class Fragile : SharedObject() {
   fun crack(): Int = throw IllegalStateException("cracked")
 }
 
-@ExpoModule(classes = [Fragile::class])
+@ExpoSharedObject
+private class Stillborn @JS constructor(name: String) : SharedObject() {
+  init {
+    throw IllegalArgumentException("no $name")
+  }
+}
+
+/** Texts JavaScript has to get character for character, a lone surrogate included. */
+private val TEXTS = listOf(
+  "za\u017c\u00f3\u0142\u0107",
+  "\uD83D\uDE00",
+  "lone \uD800 surrogate",
+  "nul \u0000 inside",
+  "long ".repeat(500),
+  "d\u0142ugi ".repeat(500),
+)
+
+@ExpoModule(classes = [Fragile::class, Stillborn::class])
 private class Failing : Module() {
+  @JS
+  fun nothing(name: String, fail: Boolean) {
+    check(!fail) { "nothing for $name" }
+  }
+
+  @JS
+  fun nullable(fail: Boolean): String? = if (fail) error("not even null") else null
+
+  @JS
+  fun calling(block: () -> Unit) = block()
+
+  @JS
+  fun text(index: Int): Int = throw Refusal("ERR_" + TEXTS[index], TEXTS[index])
+
+  @JS
+  suspend fun textLater(index: Int): Int = throw Refusal("ERR_" + TEXTS[index], TEXTS[index])
+
   @JS
   fun plain(): Int = throw IllegalStateException("plain failure")
 
@@ -169,5 +203,59 @@ class ErrorTest {
       "undefined|${Messageless::class.java.name}|true",
       runtime.errorOf("expo.modules.Failing.messageless()"),
     )
+  }
+
+  @Test
+  fun `an export without a result throws, and still returns undefined when it does not`() =
+    withFailing { runtime ->
+      assertEquals(
+        "java.lang.IllegalStateException|nothing for x|true",
+        runtime.errorOf("expo.modules.Failing.nothing('x', true)"),
+      )
+      assertEquals("undefined", runtime.evaluateAsString("String(expo.modules.Failing.nothing('x', false))"))
+      assertEquals(
+        "java.lang.IllegalStateException|not even null|true",
+        runtime.errorOf("expo.modules.Failing.nullable(true)"),
+      )
+      assertEquals("null", runtime.evaluateAsString("String(expo.modules.Failing.nullable(false))"))
+    }
+
+  @Test
+  fun `a constructor throws the same kind of Error`() = withFailing { runtime ->
+    assertEquals(
+      "java.lang.IllegalArgumentException|no luck|true",
+      runtime.errorOf("new expo.modules.Failing.Stillborn('luck')"),
+    )
+  }
+
+  @Test
+  fun `an error thrown inside a JavaScript function that Kotlin called reaches the outer call`() =
+    withFailing { runtime ->
+      assertEquals(
+        "java.lang.IllegalStateException|plain failure|true",
+        runtime.errorOf("expo.modules.Failing.calling(() => { expo.modules.Failing.plain(); })"),
+      )
+      // Nothing is left pending: the next call works.
+      assertEquals("null", runtime.evaluateAsString("String(expo.modules.Failing.nullable(false))"))
+    }
+
+  @Test
+  fun `an error's texts keep every character`() = withFailing { runtime ->
+    for ((index, text) in TEXTS.withIndex()) {
+      val expected = text.map { it.code }.joinToString(",")
+      val codes = "((t) => Array.from({ length: t.length }, (_, i) => t.charCodeAt(i)).join())"
+      assertEquals(
+        "$expected|${"ERR_".map { it.code }.joinToString(",")},$expected",
+        runtime.evaluateAsString(
+          "(() => { try { expo.modules.Failing.text($index); } " +
+            "catch (e) { return $codes(e.message) + '|' + $codes(e.code); } })()",
+        ),
+      )
+      runtime.evaluate(
+        "globalThis.out = null;" +
+          "expo.modules.Failing.textLater($index).catch((e) => { globalThis.out = $codes(e.message); });",
+      )
+      assertEquals(expected, runtime.awaitSettled("globalThis.out"))
+    }
   }
 }

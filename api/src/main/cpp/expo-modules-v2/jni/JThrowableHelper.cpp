@@ -12,9 +12,9 @@ namespace expo::modules::v2 {
 
     const auto fields = describe_(env, throwable.get());
     return ThrowableDetails{
-      .code = fields->getUnsafeElement(env, 0)->toStdString(env),
-      .message = fields->getUnsafeElement(env, 1)->toStdString(env),
-      .stack = fields->getUnsafeElement(env, 2)->toStdString(env),
+      .code = fields->getUnsafeElement(env, 0),
+      .message = fields->getUnsafeElement(env, 1),
+      .stack = fields->getUnsafeElement(env, 2),
     };
   }
 }

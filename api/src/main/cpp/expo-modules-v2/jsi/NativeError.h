@@ -1,34 +1,34 @@
 #pragma once
 
-#include <string>
-
 #include <jni.h>
 #include <jsi/jsi.h>
 
 #include <kolibri/defines.h>
 
 namespace expo::modules::v2 {
+  /** A JavaScript `Error` for a failure on the native side, with [code] as its `code`. */
+  facebook::jsi::Object createNativeError(
+    facebook::jsi::Runtime& rt,
+    const facebook::jsi::String& code,
+    const facebook::jsi::String& message
+  );
+
   /**
-   * A JavaScript `Error` for a failure on the native side: [message] as its message, [code] as its
-   * `code` unless it is empty, and the Kotlin stack, when there is one, as `nativeStack` beside
-   * JavaScript's own.
+   * The same for a Kotlin exception, without a `code` when [code] is empty. Its stack, when there is
+   * one, goes beside JavaScript's own as `nativeStack`. The texts cross the way every string does,
+   * and not as UTF-8: a stack is long.
    */
   facebook::jsi::Object createNativeError(
     facebook::jsi::Runtime& rt,
-    const std::string& code,
-    const std::string& message,
-    const std::string& stack
+    JNIEnv* env,
+    jstring code,
+    jstring message,
+    jstring stack
   );
 
-  COLD NOINLINE void throwPendingAsJSError(facebook::jsi::Runtime& rt, JNIEnv* env);
-
   /**
-   * Throws the pending Java exception, if there is one, as a [createNativeError] error that
-   * JavaScript catches. Does nothing when no exception is pending.
+   * Throws the pending Java exception, which there must be, as a [createNativeError] error that
+   * JavaScript catches.
    */
-  ALWAYS_INLINE void rethrowPendingAsJSError(facebook::jsi::Runtime& rt, JNIEnv* env) {
-    if (env->ExceptionCheck()) [[unlikely]] {
-      throwPendingAsJSError(rt, env);
-    }
-  }
+  [[noreturn]] COLD NOINLINE void throwPendingAsJSError(facebook::jsi::Runtime& rt, JNIEnv* env);
 }
