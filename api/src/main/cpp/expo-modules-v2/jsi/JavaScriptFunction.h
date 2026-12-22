@@ -21,10 +21,12 @@ namespace expo::modules::v2 {
       "io/github/expo/modules/v2/jsi/JavaScriptFunctionCallback";
 
     static constexpr Method<"resolve", void(jobject)> resolve{};
+    static constexpr Method<"resolveBuffered", void()> resolveBuffered{};
     static constexpr Method<"reject", void(jstring, jstring, jstring)> reject{};
 
     struct Accessors : BaseAccessors {
       JAVA_FORWARD_ACCESSOR(resolve)
+      JAVA_FORWARD_ACCESSOR(resolveBuffered)
       JAVA_FORWARD_ACCESSOR(reject)
     };
   };
@@ -37,8 +39,9 @@ namespace expo::modules::v2::jsi {
   public:
     static constexpr std::string_view descriptor = "io/github/expo/modules/v2/jsi/JavaScriptFunction";
 
-    // The pointer, and the Kotlin `AsyncContext` of the runtime the function belongs to.
-    static constexpr Constructor<void(jlong, jobject)> constructor{};
+    // The pointer, the Kotlin `AsyncContext` of the runtime the function belongs to, and whether its
+    // arguments can cross on the shared buffer.
+    static constexpr Constructor<void(jlong, jobject, jboolean)> constructor{};
 
     JavaScriptFunction(
       facebook::jsi::Runtime* runtime,
@@ -58,11 +61,29 @@ namespace expo::modules::v2::jsi {
     );
 
   private:
+    /** Calls the function with [args], each in the bridge form of its parameter. */
     void call(
       JNIEnv* env,
       kolibri::UnownedRef<kolibri::JObjectArray> args,
       jobject callback,
       jboolean settleNow
+    ) const;
+
+    /** [call], with the arguments one after another in the first [payloadLength] bytes of the shared buffer. */
+    void callBuffered(
+      JNIEnv* env,
+      jint payloadLength,
+      jobject callback,
+      jboolean settleNow
+    ) const;
+
+    /** Both calls: [decodeArgs] writes one value per parameter to the array it is given. */
+    template<typename DecodeArgs>
+    void callWith(
+      JNIEnv* env,
+      jobject callback,
+      bool settleNow,
+      DecodeArgs&& decodeArgs
     ) const;
 
     void onScopeInvalidated() { function_.reset(); }

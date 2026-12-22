@@ -106,6 +106,27 @@ object Trampoline {
     }
   }
 
+  /**
+   * Writes the arguments of a call to a JavaScript function one after another and returns their
+   * length, or [OVERFLOW_ARGUMENTS] when they have to cross as objects.
+   */
+  internal fun writeCallbackArguments(converters: Array<TypeConverter<Any>>, args: Array<Any?>): Int {
+    val buf = resultView
+    return try {
+      for (index in args.indices) {
+        converters[index].writeToBuffer(buf, args[index])
+      }
+      buf.position
+    } catch (_: BufferOverflowException) {
+      OVERFLOW_ARGUMENTS
+    } catch (_: SlotOnlyValueException) {
+      OVERFLOW_ARGUMENTS
+    }
+  }
+
+  /** Reads what a JavaScript function returned, which native code just wrote to the buffer. */
+  internal fun readCallbackResult(converter: TypeConverter<Any>): Any? = converter.readFromBuffer(resultView)
+
   private fun overflow(converter: TypeConverter<Any>, value: Any?): Int {
     overflowResult = if (converter.isPassthrough) {
       value
