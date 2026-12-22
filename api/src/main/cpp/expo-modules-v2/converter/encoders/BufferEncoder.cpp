@@ -4,7 +4,7 @@
 #include <expo-modules-v2/converter/encoders/BufferEncode.h>
 #include <expo-modules-v2/converter/encoders/EncodeCommon.h>
 #include <expo-modules-v2/converter/JsiStringCodec.h>
-#include <expo-modules-v2/converter/RecordPropertyCache.h>
+#include <expo-modules-v2/converter/PropNameIDCache.h>
 #include <expo-modules-v2/unions/UnionDispatch.h>
 
 namespace expo::modules::v2 {
@@ -171,9 +171,8 @@ namespace expo::modules::v2 {
   }
 
   void BufferEncoder::operator()(const ExpectedType::Record& recordType) const {
-    RecordPropertyCache& recordProperties = RecordPropertyCache::get(rt);
-    const RecordAccessPlan& plan = recordProperties.planFor(rt, recordType.schemaId);
-    const RecordSchema& schema = *plan.schema;
+    const RecordPropNames& record = PropNameIDCache::get(rt).forRecord(rt, recordType.schemaId);
+    const RecordSchema& schema = *record.schema;
     const facebook::jsi::Object object = objectOf(rt, value);
     for (size_t i = 0; i < schema.fields.size(); i++) {
       const RecordFieldSpec& field = schema.fields[i];
@@ -182,7 +181,7 @@ namespace expo::modules::v2 {
         object,
         schema,
         field,
-        plan.fieldNames[i]
+        record.fieldNames[i]
       );
 
       // Handle optional fields
