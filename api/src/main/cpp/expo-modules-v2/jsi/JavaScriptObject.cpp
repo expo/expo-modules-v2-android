@@ -1,8 +1,7 @@
 #include <expo-modules-v2/jsi/JavaScriptObject.h>
 
-#include <expo-modules-v2/Config.h>
+#include <expo-modules-v2/converter/JsiPropertyName.h>
 #include <expo-modules-v2/converter/JsiStringCodec.h>
-#include <expo-modules-v2/converter/RecordPropertyCache.h>
 #include <expo-modules-v2/jsi/JavaScriptValue.h>
 #include <expo-modules-v2/jsi/RuntimeGlobals.h>
 #include <expo-modules-v2/objects/ObjectId.h>
@@ -34,35 +33,6 @@ namespace expo::modules::v2::jsi {
         .call(rt, facebook::jsi::Value(rt, object))
         .getBool();
     }
-
-    /**
-     * [name] as a property name of [rt]. A short ASCII name - nearly every one - is copied out with
-     * one `GetStringRegion` and comes from the runtime's key cache, instead of turning into a heap
-     * `std::string` and then a new JS string the runtime looks up in its identifier table on every
-     * access. A copy of the cached name, because a getter or setter that the access runs can evict
-     * it. Any other name crosses as UTF-16, so it keeps every character.
-     */
-    facebook::jsi::PropNameID propertyName(JNIEnv* env, facebook::jsi::Runtime& rt, jstring name) {
-      const jsize length = env->GetStringLength(name);
-      if (static_cast<size_t>(length) <= config::kMaxCachedPropertyNameLength) [[likely]] {
-        jchar units[config::kMaxCachedPropertyNameLength];
-        env->GetStringRegion(name, 0, length, units);
-        char ascii[config::kMaxCachedPropertyNameLength];
-        jchar accumulator = 0;
-        for (jsize i = 0; i < length; ++i) {
-          accumulator |= units[i];
-          ascii[i] = static_cast<char>(units[i]);
-        }
-
-        if (accumulator < 0x80) [[likely]] {
-          const std::string_view key{ascii, static_cast<size_t>(length)};
-          if (const facebook::jsi::PropNameID* cached = RecordPropertyCache::get(rt).asciiKey(rt, key)) {
-            return facebook::jsi::PropNameID(rt, *cached);
-          }
-        }
-      }
-      return facebook::jsi::PropNameID::forString(rt, jsiStringFromJString(rt, env, name));
-    }
   } // namespace
 
   jobject JavaScriptObject::create(
@@ -92,12 +62,12 @@ namespace expo::modules::v2::jsi {
 
   jboolean JavaScriptObject::hasProperty(JNIEnv* env, jstring name) const {
     facebook::jsi::Runtime& rt = runtime();
-    return object().hasProperty(rt, propertyName(env, rt, name));
+    return object().hasProperty(rt, propNameFromJString(rt, env, name));
   }
 
   jobject JavaScriptObject::getProperty(JNIEnv* env, jstring name) const {
     facebook::jsi::Runtime& rt = runtime();
-    facebook::jsi::Value value = object().getProperty(rt, propertyName(env, rt, name));
+    facebook::jsi::Value value = object().getProperty(rt, propNameFromJString(rt, env, name));
     return JavaScriptValue::create(env, &rt, std::move(value));
   }
 
@@ -152,12 +122,12 @@ namespace expo::modules::v2::jsi {
 
   void JavaScriptObject::setBoolProperty(JNIEnv* env, jstring name, jboolean value) const {
     facebook::jsi::Runtime& rt = runtime();
-    object().setProperty(rt, propertyName(env, rt, name), facebook::jsi::Value(static_cast<bool>(value)));
+    object().setProperty(rt, propNameFromJString(rt, env, name), facebook::jsi::Value(static_cast<bool>(value)));
   }
 
   void JavaScriptObject::setDoubleProperty(JNIEnv* env, jstring name, jdouble value) const {
     facebook::jsi::Runtime& rt = runtime();
-    object().setProperty(rt, propertyName(env, rt, name), facebook::jsi::Value(value));
+    object().setProperty(rt, propNameFromJString(rt, env, name), facebook::jsi::Value(value));
   }
 
   void JavaScriptObject::setStringProperty(JNIEnv* env, jstring name, jstring value) const {
@@ -166,7 +136,7 @@ namespace expo::modules::v2::jsi {
       value
         ? facebook::jsi::Value(jsiStringFromJString(rt, env, value))
         : facebook::jsi::Value::null();
-    object().setProperty(rt, propertyName(env, rt, name), std::move(jsValue));
+    object().setProperty(rt, propNameFromJString(rt, env, name), std::move(jsValue));
   }
 
   void JavaScriptObject::setJSValueProperty(
@@ -179,7 +149,7 @@ namespace expo::modules::v2::jsi {
       value
         ? facebook::jsi::Value(rt, value->value())
         : facebook::jsi::Value::null();
-    object().setProperty(rt, propertyName(env, rt, name), std::move(jsValue));
+    object().setProperty(rt, propNameFromJString(rt, env, name), std::move(jsValue));
   }
 
   void JavaScriptObject::setObjectProperty(
@@ -192,12 +162,12 @@ namespace expo::modules::v2::jsi {
       value
         ? facebook::jsi::Value(rt, value->object())
         : facebook::jsi::Value::null();
-    object().setProperty(rt, propertyName(env, rt, name), std::move(jsValue));
+    object().setProperty(rt, propNameFromJString(rt, env, name), std::move(jsValue));
   }
 
   void JavaScriptObject::unsetProperty(JNIEnv* env, jstring name) const {
     facebook::jsi::Runtime& rt = runtime();
-    object().setProperty(rt, propertyName(env, rt, name), facebook::jsi::Value::undefined());
+    object().setProperty(rt, propNameFromJString(rt, env, name), facebook::jsi::Value::undefined());
   }
 
   JavaScriptObject::JavaScriptObject(

@@ -43,6 +43,44 @@ private class MapKeysModule : Module() {
   /** Non-ASCII keys, which are not cached. */
   @JS
   fun utf16(): Map<String, Int> = mapOf("zażółć" to 1, "ascii" to 2)
+
+  /** [many] as an untyped map, which crosses in a JNI slot and not through the buffer. */
+  @JS
+  fun manyUntyped(prefix: String, count: Int): Map<String, Any?> = many(prefix, count)
+
+  /** An untyped map with [count] keys under [key], next to a key of its own. */
+  @JS
+  fun wrappedUntyped(key: String, count: Int): Map<String, Any?> = wrapped(key, count)
+
+  /** Untyped maps of texts, each of them both a key and the value under it. */
+  @JS
+  fun textsUntyped(): Map<String, Any?> = TEXTS.associateWith { it }
+
+  /** A null key, which a Java map takes whatever its type says. */
+  @JS
+  fun nullKeyUntyped(): Map<String, Any?> {
+    val map = HashMap<String?, Any?>()
+    map[null] = 1
+    map["key"] = 2
+    @Suppress("UNCHECKED_CAST")
+    return map as Map<String, Any?>
+  }
+
+  companion object {
+    val TEXTS = listOf(
+      "",
+      "ascii",
+      "zażółć",
+      "日本語",
+      "\uD83D\uDE00",
+      "lone \uD800 surrogate",
+      "nul \u0000 inside",
+      "k".repeat(64),
+      "k".repeat(65),
+      "long ".repeat(500),
+      "długi ".repeat(500),
+    )
+  }
 }
 
 class MapKeysTest {
@@ -126,6 +164,53 @@ class MapKeysTest {
       "1,2",
       runtime.evaluateAsString(
         "(() => { const m = expo.modules.MapKeys.utf16(); return [m['zażółć'], m.ascii].join(','); })()",
+      ),
+    )
+  }
+
+  @Test
+  fun `untyped maps with more distinct keys than the cache holds keep every key`() =
+    withModule { runtime ->
+      runtime.evaluate("globalThis.checkMany = ${checkMany.replace("many(", "manyUntyped(")}")
+      repeat(3) { assertEquals("ok", runtime.evaluateAsString("checkMany('a', 1500)")) }
+      repeat(3) { assertEquals("ok", runtime.evaluateAsString("checkMany('b', 2000)")) }
+      assertEquals("ok", runtime.evaluateAsString("checkMany('a', 10)"))
+    }
+
+  @Test
+  fun `a nested untyped map that evicts every name leaves the key of its parent intact`() =
+    withModule { runtime ->
+      val check =
+        "(() => { const m = expo.modules.MapKeys.wrappedUntyped('outer', 1500);" +
+          "  return [Object.keys(m).join('+'), Object.keys(m.outer).length, m.outer.outer1499]" +
+          "    .join(','); })()"
+      repeat(3) { assertEquals("outer+after,1500,1499", runtime.evaluateAsString(check)) }
+    }
+
+  @Test
+  fun `untyped maps keep every character of their keys and strings`() = withModule { runtime ->
+    // As code units, so that nothing on the way back can hide a difference.
+    fun unitsOf(text: String) = text.map { it.code }.joinToString(".")
+    val expected = MapKeysModule.TEXTS.map { unitsOf(it) + "=" + unitsOf(it) }.sorted()
+    repeat(2) { // made, and then from the cache
+      val actual = runtime.evaluateAsString(
+        "(() => {" +
+          "  const units = (s) => Array.from({ length: s.length }, (_, i) => s.charCodeAt(i)).join('.');" +
+          "  const m = expo.modules.MapKeys.textsUntyped();" +
+          "  return Object.keys(m).map((k) => units(k) + '=' + units(m[k])).join(',');" +
+          "})()",
+      )
+      assertEquals(expected, actual.split(",").sorted())
+    }
+  }
+
+  @Test
+  fun `a null key of an untyped map is the empty name`() = withModule { runtime ->
+    assertEquals(
+      "2,1,2",
+      runtime.evaluateAsString(
+        "(() => { const m = expo.modules.MapKeys.nullKeyUntyped();" +
+          "  return [Object.keys(m).length, m[''], m.key].join(','); })()",
       ),
     )
   }

@@ -5,18 +5,16 @@
 #include <expo-modules-v2/jni/JExpoTypes.h>
 #include <expo-modules-v2/converter/decoders/JniDecode.h>
 #include <expo-modules-v2/converter/JsiBuilders.h>
+#include <expo-modules-v2/converter/JsiPropertyName.h>
+#include <expo-modules-v2/converter/JsiStringCodec.h>
 #include <expo-modules-v2/utils/Throw.h>
 #include <kolibri/Ref.h>
 #include <kolibri/class.h>
-#include <kolibri/string_utils.h>
 
 namespace expo::modules::v2 {
   template<>
   facebook::jsi::Value DynamicJniDecoder::operator()<CppType::STRING>() const {
-    return facebook::jsi::String::createFromUtf8(
-      rt,
-      kolibri::toStdString(env, reinterpret_cast<jstring>(object))
-    );
+    return jsiStringFromJString(rt, env, static_cast<jstring>(object));
   }
 
   template<>
@@ -41,10 +39,7 @@ namespace expo::modules::v2 {
       kolibri::Ref<> val = entryRef->getValue(env);
       result.setProperty(
         rt,
-        facebook::jsi::PropNameID::forUtf8(
-          rt,
-          kolibri::toStdString(env, reinterpret_cast<jstring>(key.get()))
-        ),
+        propNameFromJString(rt, env, reinterpret_cast<jstring>(key.get())),
         decodeFromJniDynamic(env, rt, val.get())
       );
     }

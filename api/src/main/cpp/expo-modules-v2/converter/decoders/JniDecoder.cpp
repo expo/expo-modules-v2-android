@@ -6,6 +6,7 @@
 
 #include <expo-jsi/ByteArrayBuffer.h>
 
+#include <expo-modules-v2/converter/JsiPropertyName.h>
 #include <expo-modules-v2/converter/JsiStringCodec.h>
 #include <expo-modules-v2/converter/decoders/JniDecode.h>
 #include <expo-modules-v2/converter/RecordPropertyCache.h>
@@ -18,7 +19,6 @@
 #include <kolibri/array.h>
 #include <kolibri/box.h>
 #include <kolibri/class.h>
-#include <kolibri/string_utils.h>
 
 namespace expo::modules::v2 {
   facebook::jsi::Value JniDecoder::operator()(const ExpectedType::List& listType) const {
@@ -57,10 +57,7 @@ namespace expo::modules::v2 {
 
       result.setProperty(
         rt,
-        facebook::jsi::PropNameID::forUtf8(
-          rt,
-          kolibri::toStdString(env, reinterpret_cast<jstring>(key.get()))
-        ),
+        propNameFromJString(rt, env, reinterpret_cast<jstring>(key.get())),
         decodeFromJni(env, rt, value.get(), valueType)
       );
     }
