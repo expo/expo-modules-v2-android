@@ -5,8 +5,8 @@
 #include <expo-modules-v2/jni/JExpoTypes.h>
 #include <expo-modules-v2/converter/decoders/JniDecode.h>
 #include <expo-modules-v2/converter/JsiBuilders.h>
-#include <expo-modules-v2/converter/JsiPropertyName.h>
 #include <expo-modules-v2/converter/JsiStringCodec.h>
+#include <expo-modules-v2/converter/PropNameIDCache.h>
 #include <expo-modules-v2/utils/Throw.h>
 #include <kolibri/Ref.h>
 #include <kolibri/class.h>
@@ -39,7 +39,7 @@ namespace expo::modules::v2 {
       kolibri::Ref<> val = entryRef->getValue(env);
       result.setProperty(
         rt,
-        propNameFromJString(rt, env, reinterpret_cast<jstring>(key.get())),
+        PropNameIDCache::get(rt).forJString(rt, env, reinterpret_cast<jstring>(key.get())),
         decodeFromJniDynamic(env, rt, val.get())
       );
     }

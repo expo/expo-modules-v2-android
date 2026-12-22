@@ -6,7 +6,7 @@
 
 #include <expo-modules-v2/converter/decoders/BufferDecode.h>
 #include <expo-modules-v2/converter/JsiBuilders.h>
-#include <expo-modules-v2/converter/RecordPropertyCache.h>
+#include <expo-modules-v2/converter/PropNameIDCache.h>
 #include <expo-modules-v2/unions/UnionDispatch.h>
 
 #include <kolibri/binary/BinaryString.h>
@@ -129,14 +129,14 @@ namespace expo::modules::v2 {
   facebook::jsi::Value BufferDecoder::operator()(const ExpectedType::Map& mapType) const {
     const ExpectedType& valueType = *mapType.value;
     const size_t count = in.readCount();
-    RecordPropertyCache& names = RecordPropertyCache::get(rt);
+    PropNameIDCache& propNames = PropNameIDCache::get(rt);
     facebook::jsi::Object result(rt);
     for (size_t i = 0; i < count; i++) {
       readAdaptiveString(
         in,
         [&](const char* bytes, const size_t length) {
           facebook::jsi::Value value = decodeFromBuffer(rt, in, valueType);
-          if (const facebook::jsi::PropNameID* name = names.asciiKey(rt, {bytes, length})) {
+          if (const facebook::jsi::PropNameID* name = propNames.forAscii(rt, {bytes, length})) {
             result.setProperty(rt, *name, std::move(value));
           } else {
             const auto uncached = facebook::jsi::PropNameID::forAscii(rt, bytes, length);
@@ -163,16 +163,15 @@ namespace expo::modules::v2 {
   }
 
   facebook::jsi::Value BufferDecoder::operator()(const ExpectedType::Record& recordType) const {
-    RecordPropertyCache& recordProperties = RecordPropertyCache::get(rt);
-    const RecordAccessPlan& plan = recordProperties.planFor(rt, recordType.schemaId);
-    const RecordSchema& schema = *plan.schema;
+    const RecordPropNames& record = PropNameIDCache::get(rt).forRecord(rt, recordType.schemaId);
+    const RecordSchema& schema = *record.schema;
 
     facebook::jsi::Object result(rt);
     for (size_t i = 0; i < schema.fields.size(); i++) {
       const RecordFieldSpec& field = schema.fields[i];
       result.setProperty(
         rt,
-        plan.fieldNames[i],
+        record.fieldNames[i],
         decodeFromBuffer(rt, in, field.type)
       );
     }

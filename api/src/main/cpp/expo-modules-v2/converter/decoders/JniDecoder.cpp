@@ -6,10 +6,9 @@
 
 #include <expo-jsi/ByteArrayBuffer.h>
 
-#include <expo-modules-v2/converter/JsiPropertyName.h>
 #include <expo-modules-v2/converter/JsiStringCodec.h>
 #include <expo-modules-v2/converter/decoders/JniDecode.h>
-#include <expo-modules-v2/converter/RecordPropertyCache.h>
+#include <expo-modules-v2/converter/PropNameIDCache.h>
 #include <expo-modules-v2/converter/JsiBuilders.h>
 #include <expo-modules-v2/jni/JUnionValue.h>
 #include <expo-modules-v2/jsi/JavaScriptObject.h>
@@ -57,7 +56,7 @@ namespace expo::modules::v2 {
 
       result.setProperty(
         rt,
-        propNameFromJString(rt, env, reinterpret_cast<jstring>(key.get())),
+        PropNameIDCache::get(rt).forJString(rt, env, reinterpret_cast<jstring>(key.get())),
         decodeFromJni(env, rt, value.get(), valueType)
       );
     }
@@ -66,9 +65,8 @@ namespace expo::modules::v2 {
   }
 
   facebook::jsi::Value JniDecoder::operator()(const ExpectedType::Record& recordType) const {
-    RecordPropertyCache& recordProperties = RecordPropertyCache::get(rt);
-    const RecordAccessPlan& plan = recordProperties.planFor(rt, recordType.schemaId);
-    const RecordSchema& schema = *plan.schema;
+    const RecordPropNames& record = PropNameIDCache::get(rt).forRecord(rt, recordType.schemaId);
+    const RecordSchema& schema = *record.schema;
     const auto map = kolibri::UnownedRef<kolibri::JMap>(object);
 
     facebook::jsi::Object result(rt);
@@ -77,7 +75,7 @@ namespace expo::modules::v2 {
       kolibri::Ref<> value = map->get(env, field.name);
       result.setProperty(
         rt,
-        plan.fieldNames[i],
+        record.fieldNames[i],
         decodeFromJni(env, rt, value.get(), field.type)
       );
     }

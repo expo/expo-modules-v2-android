@@ -8,7 +8,7 @@
 #include <expo-modules-v2/converter/encoders/JniEncode.h>
 #include <expo-modules-v2/descriptor/FunctionSignature.h>
 #include <expo-modules-v2/converter/JsiStringCodec.h>
-#include <expo-modules-v2/converter/RecordPropertyCache.h>
+#include <expo-modules-v2/converter/PropNameIDCache.h>
 #include <expo-modules-v2/jni/JUnionValue.h>
 #include <expo-modules-v2/jsi/JavaScriptFunction.h>
 #include <expo-modules-v2/jsi/JavaScriptObject.h>
@@ -164,9 +164,8 @@ namespace expo::modules::v2 {
   }
 
   jobject JniEncoder::operator()(const ExpectedType::Record& recordType) const {
-    RecordPropertyCache& recordProperties = RecordPropertyCache::get(rt);
-    const RecordAccessPlan& plan = recordProperties.planFor(rt, recordType.schemaId);
-    const RecordSchema& schema = *plan.schema;
+    const RecordPropNames& record = PropNameIDCache::get(rt).forRecord(rt, recordType.schemaId);
+    const RecordSchema& schema = *record.schema;
     const facebook::jsi::Object object = objectOf(rt, value);
     const jobject map = kolibri::JHashMap::constructor.createRaw(env);
     for (size_t i = 0; i < schema.fields.size(); i++) {
@@ -176,7 +175,7 @@ namespace expo::modules::v2 {
         object,
         schema,
         field,
-        plan.fieldNames[i]
+        record.fieldNames[i]
       );
 
       // Handle optional fields

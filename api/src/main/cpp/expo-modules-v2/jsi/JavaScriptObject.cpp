@@ -1,7 +1,7 @@
 #include <expo-modules-v2/jsi/JavaScriptObject.h>
 
-#include <expo-modules-v2/converter/JsiPropertyName.h>
 #include <expo-modules-v2/converter/JsiStringCodec.h>
+#include <expo-modules-v2/converter/PropNameIDCache.h>
 #include <expo-modules-v2/jsi/JavaScriptValue.h>
 #include <expo-modules-v2/jsi/RuntimeGlobals.h>
 #include <expo-modules-v2/objects/ObjectId.h>
@@ -62,12 +62,12 @@ namespace expo::modules::v2::jsi {
 
   jboolean JavaScriptObject::hasProperty(JNIEnv* env, jstring name) const {
     facebook::jsi::Runtime& rt = runtime();
-    return object().hasProperty(rt, propNameFromJString(rt, env, name));
+    return object().hasProperty(rt, PropNameIDCache::get(rt).forJString(rt, env, name));
   }
 
   jobject JavaScriptObject::getProperty(JNIEnv* env, jstring name) const {
     facebook::jsi::Runtime& rt = runtime();
-    facebook::jsi::Value value = object().getProperty(rt, propNameFromJString(rt, env, name));
+    facebook::jsi::Value value = object().getProperty(rt, PropNameIDCache::get(rt).forJString(rt, env, name));
     return JavaScriptValue::create(env, &rt, std::move(value));
   }
 
@@ -122,12 +122,12 @@ namespace expo::modules::v2::jsi {
 
   void JavaScriptObject::setBoolProperty(JNIEnv* env, jstring name, jboolean value) const {
     facebook::jsi::Runtime& rt = runtime();
-    object().setProperty(rt, propNameFromJString(rt, env, name), facebook::jsi::Value(static_cast<bool>(value)));
+    object().setProperty(rt, PropNameIDCache::get(rt).forJString(rt, env, name), facebook::jsi::Value(static_cast<bool>(value)));
   }
 
   void JavaScriptObject::setDoubleProperty(JNIEnv* env, jstring name, jdouble value) const {
     facebook::jsi::Runtime& rt = runtime();
-    object().setProperty(rt, propNameFromJString(rt, env, name), facebook::jsi::Value(value));
+    object().setProperty(rt, PropNameIDCache::get(rt).forJString(rt, env, name), facebook::jsi::Value(value));
   }
 
   void JavaScriptObject::setStringProperty(JNIEnv* env, jstring name, jstring value) const {
@@ -136,7 +136,7 @@ namespace expo::modules::v2::jsi {
       value
         ? facebook::jsi::Value(jsiStringFromJString(rt, env, value))
         : facebook::jsi::Value::null();
-    object().setProperty(rt, propNameFromJString(rt, env, name), std::move(jsValue));
+    object().setProperty(rt, PropNameIDCache::get(rt).forJString(rt, env, name), std::move(jsValue));
   }
 
   void JavaScriptObject::setJSValueProperty(
@@ -149,7 +149,7 @@ namespace expo::modules::v2::jsi {
       value
         ? facebook::jsi::Value(rt, value->value())
         : facebook::jsi::Value::null();
-    object().setProperty(rt, propNameFromJString(rt, env, name), std::move(jsValue));
+    object().setProperty(rt, PropNameIDCache::get(rt).forJString(rt, env, name), std::move(jsValue));
   }
 
   void JavaScriptObject::setObjectProperty(
@@ -162,12 +162,12 @@ namespace expo::modules::v2::jsi {
       value
         ? facebook::jsi::Value(rt, value->object())
         : facebook::jsi::Value::null();
-    object().setProperty(rt, propNameFromJString(rt, env, name), std::move(jsValue));
+    object().setProperty(rt, PropNameIDCache::get(rt).forJString(rt, env, name), std::move(jsValue));
   }
 
   void JavaScriptObject::unsetProperty(JNIEnv* env, jstring name) const {
     facebook::jsi::Runtime& rt = runtime();
-    object().setProperty(rt, propNameFromJString(rt, env, name), facebook::jsi::Value::undefined());
+    object().setProperty(rt, PropNameIDCache::get(rt).forJString(rt, env, name), facebook::jsi::Value::undefined());
   }
 
   JavaScriptObject::JavaScriptObject(

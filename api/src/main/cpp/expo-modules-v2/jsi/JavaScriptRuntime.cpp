@@ -1,7 +1,7 @@
 #include <expo-modules-v2/jsi/JavaScriptRuntime.h>
 
 #include <expo-jsi/LazyObject.h>
-#include <expo-modules-v2/converter/RecordPropertyCache.h>
+#include <expo-modules-v2/converter/PropNameIDCache.h>
 #include <expo-modules-v2/jsi/JavaScriptObject.h>
 #include <expo-modules-v2/jsi/JavaScriptValue.h>
 #include <expo-modules-v2/jsi/ModulesHostObject.h>
@@ -58,7 +58,7 @@ namespace expo::modules::v2::jsi {
     objects_.reset();
     modules_.reset();
 
-    RecordPropertyCache::clearForRuntime(*runtime_);
+    PropNameIDCache::clearForRuntime(*runtime_);
     RuntimeGlobals::clearForRuntime(*runtime_);
     kolibri::invalidateScope(runtime_);
   }

@@ -7,7 +7,7 @@
 
 #include <kolibri/env.h>
 
-#include <expo-modules-v2/converter/RecordPropertyCache.h>
+#include <expo-modules-v2/converter/PropNameIDCache.h>
 #include <expo-modules-v2/jsi/RuntimeGlobals.h>
 #include <expo-modules-v2/objects/InstanceRef.h>
 #include <expo-modules-v2/sharedobjects/SharedObjectClassRegistry.h>
@@ -79,11 +79,11 @@ namespace expo::modules::v2 {
       const ExpectedType& recordType,
       const facebook::jsi::Object& object
     ) {
-      const RecordAccessPlan& plan = RecordPropertyCache::get(rt).planFor(rt, recordType.recordSchemaId());
-      const RecordSchema& schema = *plan.schema;
+      const RecordPropNames& record = PropNameIDCache::get(rt).forRecord(rt, recordType.recordSchemaId());
+      const RecordSchema& schema = *record.schema;
       for (size_t i = 0; i < schema.fields.size(); i++) {
         const RecordFieldSpec& field = schema.fields[i];
-        const facebook::jsi::Value fieldValue = object.getProperty(rt, plan.fieldNames[i]);
+        const facebook::jsi::Value fieldValue = object.getProperty(rt, record.fieldNames[i]);
         if (fieldValue.isUndefined() || fieldValue.isNull()) {
           // Like the conversion: a field may be absent when it is optional, nullable or any value.
           const bool absentOptional = field.optional && fieldValue.isUndefined();
