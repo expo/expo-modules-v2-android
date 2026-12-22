@@ -52,13 +52,17 @@ namespace expo::modules::v2::async {
       jint payloadLength
     );
 
+    /** Rejects with a Kotlin exception's texts; [stack] may be null. See [createNativeError]. */
     void reject(
       facebook::jsi::Runtime& rt,
+      JNIEnv* env,
       uint64_t id,
-      const std::string& code,
-      const std::string& message,
-      const std::string& stack
+      jstring code,
+      jstring message,
+      jstring stack
     );
+
+    void rejectWithValue(uint64_t id, facebook::jsi::Value&& reason);
 
   private:
     struct Deferred {
