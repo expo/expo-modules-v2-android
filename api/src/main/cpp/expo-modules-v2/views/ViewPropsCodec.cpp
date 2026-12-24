@@ -55,9 +55,6 @@ namespace expo::modules::v2::views {
       }
     }
 
-    void logNotApplied(const std::string& name, const char* reason) {
-      logLine("View prop '" + name + "' was not applied: " + reason);
-    }
   } // namespace
 
   ViewPropsCodec::ViewPropsCodec(JNIEnv* env, jobject decoder)
@@ -74,6 +71,7 @@ namespace expo::modules::v2::views {
     indexes_.reserve(props_.size());
     wires_.reserve(props_.size());
     words_ = (props_.size() + 63) / 64;
+    logged_ = std::make_unique<std::atomic<uint64_t>[]>(words_);
     for (size_t i = 0; i < props_.size(); i++) {
       indexes_.emplace(props_[i].name, i);
       wires_.push_back(wireOf(props_[i].type));
@@ -94,6 +92,17 @@ namespace expo::modules::v2::views {
       });
     }
     env->DeleteLocalRef(decoderClass);
+  }
+
+  void ViewPropsCodec::logNotAppliedOnce(const size_t index, const char* reason) const {
+    const uint64_t bit = uint64_t{1} << (index % 64);
+    if ((logged_[index / 64].fetch_or(bit, std::memory_order_relaxed) & bit) != 0) {
+      return;
+    }
+    logLine(
+      "View prop '" + props_[index].name + "' was not applied: " + reason +
+      " (failures of this prop are logged once)"
+    );
   }
 
   std::optional<size_t> ViewPropsCodec::indexOf(std::string_view name) const {
@@ -152,6 +161,65 @@ namespace expo::modules::v2::views {
     return indexOf(std::string_view(chars, length));
   }
 
+  namespace {
+    /** Reads the props from a JavaScript object, by the property names cached for the runtime. */
+    class JsiSource {
+    public:
+      JsiSource(
+        facebook::jsi::Runtime& rt,
+        const facebook::jsi::Object& props,
+        const std::vector<facebook::jsi::PropNameID>& ids
+      ) : rt_(rt), props_(props), ids_(ids) {
+      }
+
+      bool load(const size_t index) {
+        value_ = props_.getProperty(rt_, ids_[index]);
+        return !value_.isNull() && !value_.isUndefined();
+      }
+
+      bool boolean() const { return boolOf(value_); }
+
+      double number() const { return numberOf(value_); }
+
+      void encodeBuffered(const ExpectedType& type, kolibri::binary::BinaryBuffer& out) const {
+        encodeToBuffer(rt_, value_, type, out);
+      }
+
+      jobject encodeObject(JNIEnv* env, const ExpectedType& type) const {
+        return encodeToJni(env, rt_, value_, type);
+      }
+
+    private:
+      facebook::jsi::Runtime& rt_;
+      const facebook::jsi::Object& props_;
+      const std::vector<facebook::jsi::PropNameID>& ids_;
+      facebook::jsi::Value value_;
+    };
+
+    /** Reads the props from a [PropsSource], which names them by string. */
+    class SourceByIndex {
+    public:
+      SourceByIndex(PropsSource& source, const ViewPropsCodec& codec) : source_(source), codec_(codec) {
+      }
+
+      bool load(const size_t index) { return source_.load(codec_.nameAt(index)); }
+
+      bool boolean() const { return source_.boolean(); }
+
+      double number() const { return source_.number(); }
+
+      void encodeBuffered(const ExpectedType& type, kolibri::binary::BinaryBuffer& out) const {
+        source_.encodeBuffered(type, out);
+      }
+
+      jobject encodeObject(JNIEnv* env, const ExpectedType& type) const { return source_.encodeObject(env, type); }
+
+    private:
+      PropsSource& source_;
+      const ViewPropsCodec& codec_;
+    };
+  } // namespace
+
   ViewPropsCodec::StageResult ViewPropsCodec::stage(
     facebook::jsi::Runtime& rt,
     const facebook::jsi::Object& props,
@@ -175,18 +243,35 @@ namespace expo::modules::v2::views {
     if (!anyPresent) {
       return result;
     }
-    result.handle = stagePresent(rt, props, result.ownProps, baseHandle);
+    // By the cached property names: a property read by a `jsi::String` looks the name up first.
+    const std::shared_ptr<const RuntimeNames> ids = namesIn(rt);
+    JsiSource source(rt, props, ids->ids);
+    result.handle = stagePresent(source, result.ownProps, baseHandle);
     return result;
   }
 
-  int64_t ViewPropsCodec::stagePresent(
-    facebook::jsi::Runtime& rt,
-    const facebook::jsi::Object& props,
-    const PropMask& present,
-    const int64_t baseHandle
-  ) const {
-    // By the cached property names: a property read by a `jsi::String` looks the name up first.
-    const std::shared_ptr<const RuntimeNames> ids = namesIn(rt);
+  ViewPropsCodec::StageResult ViewPropsCodec::stage(PropsSource& props, const int64_t baseHandle) const {
+    StageResult result;
+    result.onlyOwnProps = true;
+    bool anyPresent = false;
+    props.forEachKey([&](const std::string_view name) {
+      if (const auto index = indexOf(name)) {
+        setBit(result.ownProps, *index);
+        anyPresent = true;
+      } else {
+        result.onlyOwnProps = false;
+      }
+    });
+    if (!anyPresent) {
+      return result;
+    }
+    SourceByIndex source(props, *this);
+    result.handle = stagePresent(source, result.ownProps, baseHandle);
+    return result;
+  }
+
+  template<typename Source>
+  int64_t ViewPropsCodec::stagePresent(Source& source, const PropMask& present, const int64_t baseHandle) const {
     JNIEnv* env = kolibri::getEnv();
 
     // The committing thread's bridge buffer holds the payload until `decode` has read it. When the
@@ -226,35 +311,34 @@ namespace expo::modules::v2::views {
           const descriptor::ViewPropSpec& prop = props_[index];
           // As on iOS: a value that doesn't convert changes no prop. A later update can still set it.
           try {
-            const facebook::jsi::Value value = props.getProperty(rt, ids->ids[index]);
-            if (value.isNull() || value.isUndefined()) {
+            if (!source.load(index)) {
               setBit(resetProps, index);
               continue;
             }
             if (slow) {
-              pushObject(encodeToJni(env, rt, value, prop.type));
+              pushObject(source.encodeObject(env, prop.type));
             } else {
               switch (wires_[index]) {
                 case Wire::BOOLEAN:
-                  out->write<uint8_t>(boolOf(value) ? 1 : 0);
+                  out->write<uint8_t>(source.boolean() ? 1 : 0);
                   break;
                 case Wire::INT:
-                  out->write<int32_t>(static_cast<int32_t>(numberOf(value)));
+                  out->write<int32_t>(static_cast<int32_t>(source.number()));
                   break;
                 case Wire::LONG:
-                  out->write<int64_t>(static_cast<int64_t>(numberOf(value)));
+                  out->write<int64_t>(static_cast<int64_t>(source.number()));
                   break;
                 case Wire::FLOAT:
-                  out->write<float>(static_cast<float>(numberOf(value)));
+                  out->write<float>(static_cast<float>(source.number()));
                   break;
                 case Wire::DOUBLE:
-                  out->write<double>(numberOf(value));
+                  out->write<double>(source.number());
                   break;
                 case Wire::BUFFERED: {
                   const size_t start = out->size();
                   try {
                     out->write<int32_t>(0);
-                    encodeToBuffer(rt, value, prop.type, *out);
+                    source.encodeBuffered(prop.type, *out);
                   } catch (const kolibri::binary::BufferOverflow&) {
                     throw;
                   } catch (...) {
@@ -265,7 +349,7 @@ namespace expo::modules::v2::views {
                   break;
                 }
                 case Wire::OBJECT:
-                  pushObject(encodeToJni(env, rt, value, prop.type));
+                  pushObject(source.encodeObject(env, prop.type));
                   break;
               }
             }
@@ -274,7 +358,7 @@ namespace expo::modules::v2::views {
             throw;
           } catch (const std::exception& error) {
             setBit(failedProps, index);
-            logNotApplied(prop.name, error.what());
+            logNotAppliedOnce(index, error.what());
           }
         }
       }
