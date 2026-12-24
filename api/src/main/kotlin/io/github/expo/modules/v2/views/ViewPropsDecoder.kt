@@ -147,7 +147,12 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
       if (!input.anyChanged) {
         return 0L
       }
-      return ViewPropsStage.put(props, baseHandle, input.changedWords, input.wordCount)
+      val target = input.batchTarget
+      return if (target != 0L) {
+        ViewPropsStage.fill(target, props, baseHandle, input.changedWords, input.wordCount)
+      } else {
+        ViewPropsStage.put(props, baseHandle, input.changedWords, input.wordCount)
+      }
     } catch (error: Throwable) {
       // Native code does not check for a pending Java exception after `decode` (see
       // `ViewPropsCodec::stagePresent`), so nothing may leave it.
@@ -173,6 +178,32 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
     platformLogger.error("Props of ${javaClass.name} were not applied", error)
   }
 
+  /**
+   * Whether [decodeBatched] works: [ViewPropsBatch] then decodes the props of this view type with
+   * those of the other views of a commit, in one call from native code before the commit mounts,
+   * instead of one call per view. A decoder opts in by overriding both:
+   *
+   * ```
+   * override val supportsBatch: Boolean get() = true
+   *
+   * override fun decodeBatched(baseHandle: Long, payloadLength: Int, releasedCount: Int, mode: Int): Long =
+   *   decode(baseHandle, payloadLength, releasedCount, mode)
+   * ```
+   *
+   * The props of a view that a batch has yet to decode resolve to nothing until it does; [mount]
+   * says when they are decoded.
+   */
+  open val supportsBatch: Boolean get() = false
+
+  /** What `decode` does, callable from Kotlin; forwards to `decode`. Only called when [supportsBatch]. */
+  open fun decodeBatched(baseHandle: Long, payloadLength: Int, releasedCount: Int, mode: Int): Long =
+    throw UnsupportedOperationException("${javaClass.name} does not decode in batches")
+
+  /** Hears that the props of [handle], which a mount found not decoded yet, are decoded now. */
+  fun interface DecodedListener {
+    fun decoded(handle: Long, target: Any)
+  }
+
   /** The index of the prop named [name], or -1. */
   fun indexOf(name: String): Int = props.indexOfFirst { it.name == name }
 
@@ -190,12 +221,26 @@ abstract class ViewPropsDecoder<P : Any>(val props: List<ViewPropSpec>) {
    * Returns null when there is nothing to do: the view has these props, none of them differs, or the
    * handle was released. A handle is released when a later commit replaced its props; that commit's
    * mount item carries the newer handle.
+   *
+   * Also null for a handle whose props a batch has yet to decode ([ViewPropsBatch]), which happens to a
+   * view Fabric creates ahead of the commit. [whenDecoded], when given, then hears of [target] on the
+   * decoding thread once they are, so the caller can mount them again.
    */
-  fun mount(handle: Long, mounted: MountedViewProps<P>?): PropsDiff<P>? {
+  fun mount(
+    handle: Long,
+    mounted: MountedViewProps<P>?,
+    whenDecoded: DecodedListener? = null,
+    target: Any? = null,
+  ): PropsDiff<P>? {
     if (handle == 0L || (mounted != null && handle == mounted.handle)) {
       return null
     }
-    val entry = ViewPropsStage.entry(handle) ?: return null
+    val entry =
+      if (whenDecoded != null && target != null) {
+        ViewPropsStage.entryOrWait(handle, whenDecoded, target)
+      } else {
+        ViewPropsStage.entry(handle)
+      } ?: return null
     @Suppress("UNCHECKED_CAST")
     val props = entry.props as P
     // The first props of a view are all new to it, set by React or not.

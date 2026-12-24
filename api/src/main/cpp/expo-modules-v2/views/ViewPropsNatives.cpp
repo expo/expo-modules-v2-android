@@ -2,6 +2,7 @@
 
 #include <expo-modules-v2/jsi/JavaScriptValue.h>
 #include <expo-modules-v2/views/StagedViewProps.h>
+#include <expo-modules-v2/views/ViewPropsBatch.h>
 #include <expo-modules-v2/views/ViewPropsCodec.h>
 
 namespace expo::modules::v2::views {
@@ -19,17 +20,25 @@ namespace expo::modules::v2::views {
           delete reinterpret_cast<ViewPropsCodec*>(pointer);
         }
       )
-      // Test-only: stages a props object as `cloneProps` does.
+      // Test-only: stages a props object as `cloneProps` does, in the thread's batch when [batch].
       .method(
         "nativeStageForTesting",
-        [](jlong codecPointer, jlong valuePointer, jlong baseHandle) -> jlong {
+        [](jlong codecPointer, jlong valuePointer, jlong baseHandle, jboolean batch) -> jlong {
           const auto* codec = reinterpret_cast<const ViewPropsCodec*>(codecPointer);
           const auto* value = reinterpret_cast<const jsi::JavaScriptValue*>(valuePointer);
           facebook::jsi::Runtime& rt = value->runtime();
           if (!value->value().isObject()) {
             return 0;
           }
-          return codec->stage(rt, value->value().getObject(rt), baseHandle).handle;
+          const ViewPropsCodec::StageOptions options{.batch = batch != JNI_FALSE};
+          return codec->stage(rt, value->value().getObject(rt), baseHandle, options).handle;
+        }
+      )
+      // Test-only: what the commit hook does before a commit mounts.
+      .method(
+        "nativeFlushForTesting",
+        [] {
+          flushPendingViewProps();
         }
       )
       // Test-only: Fabric freed the props that owned [handle].
