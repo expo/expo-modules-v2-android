@@ -2,6 +2,7 @@
 
 #include <expo-modules-v2/Config.h>
 #include <expo-modules-v2/async/AsyncRuntimeState.h>
+#include <expo-modules-v2/jni/JSThreadSlot.h>
 #include <expo-modules-v2/jni/JThrowableHelper.h>
 #include <expo-modules-v2/jni/JTrampoline.h>
 #include <expo-modules-v2/jsi/NativeError.h>
@@ -202,7 +203,7 @@ namespace expo::modules::v2 {
         );
       }
 
-      const kolibri::binary::BinaryBuffer::Claim claim;
+      const kolibri::binary::BinaryBuffer::Claim claim{JSThreadSlot::buffer()};
       kolibri::binary::Reader reader{
         .position = claim.buffer().data(),
         .end = claim.buffer().data() + static_cast<size_t>(written)
@@ -301,7 +302,7 @@ namespace expo::modules::v2 {
     ) {
       // The claim ends with this function, not with the call: the payload stays in the buffer for
       // the callee to read, but nothing else may write it until the callee has done so.
-      const kolibri::binary::BinaryBuffer::Claim bufferClaim;
+      const kolibri::binary::BinaryBuffer::Claim bufferClaim{JSThreadSlot::buffer()};
       auto& out = bufferClaim.buffer();
       out.clear();
 
