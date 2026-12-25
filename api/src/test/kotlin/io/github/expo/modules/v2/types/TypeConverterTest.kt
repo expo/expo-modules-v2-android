@@ -32,6 +32,7 @@ import java.net.URI
 import java.net.URL
 import java.nio.file.Paths
 import java.util.UUID
+import kotlin.random.Random
 import kotlin.test.Test
 import kotlin.test.assertContentEquals
 import kotlin.test.assertEquals
@@ -216,6 +217,18 @@ class TypeConverterTest {
     assertFailsWith<IllegalArgumentException> { plain.fromJni(null) }
     // A string that is not a UUID is refused - what lets a union try its next variant.
     assertFailsWith<IllegalArgumentException> { plain.fromJni("not-a-uuid") }
+  }
+
+  @Test
+  fun `a UUID keeps every bit, in either case`() {
+    val converter = UuidConverter(isNullable = false)
+    val random = Random(1)
+    val uuids = listOf(UUID(0, 0), UUID(-1, -1), UUID(Long.MIN_VALUE, 1), UUID(1, Long.MIN_VALUE)) +
+      List(1000) { UUID(random.nextLong(), random.nextLong()) }
+    for (uuid in uuids) {
+      assertEquals(uuid, converter.fromJni(uuid.toString()))
+      assertEquals(uuid, converter.fromJni(uuid.toString().uppercase()))
+    }
   }
 
   @Test
