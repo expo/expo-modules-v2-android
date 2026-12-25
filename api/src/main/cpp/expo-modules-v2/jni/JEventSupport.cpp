@@ -98,6 +98,22 @@ namespace expo::modules::v2 {
       deliver(*target, decodeFromJni(env, target->rt, value, target->spec.payloadType));
     }
 
+    /** The payload is a number, unboxed: a primitive JNI argument, with nothing to read back. */
+    void nativeEmitNumber(
+      JNIEnv*,
+      const jlong runtimePointer,
+      const jlong objectId,
+      const jint eventIndex,
+      const jdouble value
+    ) {
+      const std::optional<Target> target = targetOf(runtimePointer, objectId, eventIndex);
+      if (!target.has_value()) {
+        return;
+      }
+
+      deliver(*target, facebook::jsi::Value(value));
+    }
+
     /** The payload arrived on the shared binary buffer, [payloadLength] bytes of it. */
     void nativeEmitBuffered(
       JNIEnv* env,
@@ -141,6 +157,7 @@ namespace expo::modules::v2 {
   void JEventNatives::registerNatives(JNIEnv* env) {
     kolibri::registerNative<JEventNatives>(env)
       .method<&nativeEmit>("nativeEmit", "(JJILjava/lang/Object;)V")
+      .method<&nativeEmitNumber>("nativeEmitNumber", "(JJID)V")
       .method<&nativeEmitBuffered>("nativeEmitBuffered", "(JJII)V")
       .commit();
   }
