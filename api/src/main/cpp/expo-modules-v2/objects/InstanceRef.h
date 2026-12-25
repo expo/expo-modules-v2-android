@@ -108,13 +108,10 @@ namespace expo::modules::v2::objects {
    */
   class ScopedInstance {
   public:
-    /** Whether reading the instance out of its slot also promotes it (`InstanceRef::promote`). */
-    enum class Promote : bool { No, Yes };
-
-    explicit ScopedInstance(const InstanceRef& ref, const Promote promote = Promote::No)
+    explicit ScopedInstance(const InstanceRef& ref)
       : instance_(ref.global()) {
       if (instance_ == nullptr && ref) [[unlikely]] {
-        readSlot(ref, promote);
+        readSlot(ref);
       }
     }
 
@@ -131,12 +128,9 @@ namespace expo::modules::v2::objects {
     [[nodiscard]] jobject get() const { return instance_; }
 
   private:
-    NOINLINE void readSlot(const InstanceRef& ref, const Promote promote) {
+    NOINLINE void readSlot(const InstanceRef& ref) {
       env_ = kolibri::getEnv();
       instance_ = ref.newLocal(env_);
-      if (promote == Promote::Yes && instance_ != nullptr) {
-        ref.promote(env_, instance_);
-      }
     }
 
     jobject instance_;

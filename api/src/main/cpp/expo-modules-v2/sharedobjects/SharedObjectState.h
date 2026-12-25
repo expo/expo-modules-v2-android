@@ -5,6 +5,7 @@
 #include <atomic>
 #include <cstddef>
 
+#include <kolibri/Ref.h>
 #include <kolibri/defines.h>
 
 #include <expo-modules-v2/objects/InstanceRef.h>
@@ -48,48 +49,56 @@ namespace expo::modules::v2::sharedobjects {
       const size_t count
     ) const {
       // Borrowing the global ref takes nothing to put back after the call, so this stays a tail
-      // call; only an instance in a slot pays for reading it out, off this path.
-      if (const jobject receiver = instance_.global(); receiver != nullptr) [[likely]] {
-        return spec_->functions[index].invoke(rt, receiver, args, count);
+      // call; only an instance in a slot pays for reading it out, off this path. JavaScript that
+      // runs before Kotlin is called could release the instance, and the global ref with it, so
+      // then the call holds a ref of its own too.
+      const descriptor::HostFunctionSpec& function = spec_->functions[index];
+      if (const jobject receiver = instance_.global(); receiver != nullptr && !function.mayRunJSBeforeCall()) [[likely]] {
+        return function.invoke(rt, receiver, args, count);
       }
-      return invokeFunctionInSlot(rt, index, args, count);
+      return invokeFunctionHolding(rt, index, args, count);
     }
 
     [[nodiscard]] facebook::jsi::Value getProperty(facebook::jsi::Runtime& rt, const uint32_t index) const {
       if (const jobject receiver = instance_.global(); receiver != nullptr) [[likely]] {
         return spec_->properties[index].get(rt, receiver);
       }
-      return getPropertyInSlot(rt, index);
+      return getPropertyHolding(rt, index);
     }
 
     void setProperty(facebook::jsi::Runtime& rt, const uint32_t index, const facebook::jsi::Value& value) const {
-      if (const jobject receiver = instance_.global(); receiver != nullptr) [[likely]] {
-        return spec_->properties[index].set(rt, receiver, value);
+      const descriptor::HostPropertySpec& property = spec_->properties[index];
+      if (const jobject receiver = instance_.global(); receiver != nullptr && !property.setter->mayRunJSBeforeCall()) [[likely]] {
+        return property.set(rt, receiver, value);
       }
-      setPropertyInSlot(rt, index, value);
+      setPropertyHolding(rt, index, value);
     }
 
     void release();
 
   private:
     /**
-     * The same three, for an instance in a slot or already released. Each promotes the instance on
-     * the way, so the calls after it take the path above.
+     * The same three with a local ref to the instance, which lasts for the call even if the instance
+     * is released meanwhile. Each promotes an instance in a slot on the way, so the calls after it
+     * can take the path above.
      */
-    NOINLINE facebook::jsi::Value invokeFunctionInSlot(
+    NOINLINE facebook::jsi::Value invokeFunctionHolding(
       facebook::jsi::Runtime& rt,
       uint32_t index,
       const facebook::jsi::Value* args,
       size_t count
     ) const;
 
-    NOINLINE facebook::jsi::Value getPropertyInSlot(facebook::jsi::Runtime& rt, uint32_t index) const;
+    NOINLINE facebook::jsi::Value getPropertyHolding(facebook::jsi::Runtime& rt, uint32_t index) const;
 
-    NOINLINE void setPropertyInSlot(
+    NOINLINE void setPropertyHolding(
       facebook::jsi::Runtime& rt,
       uint32_t index,
       const facebook::jsi::Value& value
     ) const;
+
+    /** A local ref to the instance, promoted if it is in a slot. Null once released. */
+    [[nodiscard]] kolibri::Ref<> holdInstance(JNIEnv* env) const;
 
     /** Owned by `SharedObjectClassRegistry` for the life of the process. */
     const SharedObjectClassSpec* spec_;

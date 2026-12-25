@@ -21,31 +21,39 @@ namespace expo::modules::v2::sharedobjects {
     release();
   }
 
-  facebook::jsi::Value SharedObjectState::invokeFunctionInSlot(
+  facebook::jsi::Value SharedObjectState::invokeFunctionHolding(
     facebook::jsi::Runtime& rt,
     const uint32_t index,
     const facebook::jsi::Value* args,
     const size_t count
   ) const {
-    const objects::ScopedInstance receiver(instance_, objects::ScopedInstance::Promote::Yes);
+    const kolibri::Ref<> receiver = holdInstance(kolibri::getEnv());
     return spec_->functions[index].invoke(rt, receiver.get(), args, count);
   }
 
-  facebook::jsi::Value SharedObjectState::getPropertyInSlot(
+  facebook::jsi::Value SharedObjectState::getPropertyHolding(
     facebook::jsi::Runtime& rt,
     const uint32_t index
   ) const {
-    const objects::ScopedInstance receiver(instance_, objects::ScopedInstance::Promote::Yes);
+    const kolibri::Ref<> receiver = holdInstance(kolibri::getEnv());
     return spec_->properties[index].get(rt, receiver.get());
   }
 
-  void SharedObjectState::setPropertyInSlot(
+  void SharedObjectState::setPropertyHolding(
     facebook::jsi::Runtime& rt,
     const uint32_t index,
     const facebook::jsi::Value& value
   ) const {
-    const objects::ScopedInstance receiver(instance_, objects::ScopedInstance::Promote::Yes);
+    const kolibri::Ref<> receiver = holdInstance(kolibri::getEnv());
     spec_->properties[index].set(rt, receiver.get(), value);
+  }
+
+  kolibri::Ref<> SharedObjectState::holdInstance(JNIEnv* env) const {
+    const jobject instance = instance_.newLocal(env);
+    if (instance != nullptr && instance_.global() == nullptr) {
+      instance_.promote(env, instance);
+    }
+    return kolibri::Ref<>::adopt(env, instance);
   }
 
   void SharedObjectState::release() {
