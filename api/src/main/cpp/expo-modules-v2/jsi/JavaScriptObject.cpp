@@ -24,6 +24,9 @@ namespace expo::modules::v2::jsi {
       "Uint32Array", "Float32Array", "Float64Array", "BigInt64Array", "BigUint64Array", "DataView",
     };
 
+    constexpr size_t kUint8ArrayKind = 1;
+    static_assert(kArrayBufferViewTags[kUint8ArrayKind] == "Uint8Array");
+
     constexpr size_t kDataViewKind = kArrayBufferViewTags.size() - 1;
     static_assert(kArrayBufferViewTags[kDataViewKind] == "DataView");
 
@@ -186,28 +189,44 @@ namespace expo::modules::v2::jsi {
     facebook::jsi::Runtime& rt = runtime();
     const facebook::jsi::Object& view = object();
 
+    static uint8_t empty = 0;
+    const auto bufferOver = [&](const facebook::jsi::ArrayBuffer& buffer, const size_t offset, const size_t length) {
+      uint8_t* data = length == 0 ? &empty : buffer.data(rt) + offset;
+      return env->NewDirectByteBuffer(data, static_cast<jlong>(length));
+    };
+
+    if (view.isTypedArray(rt)) {
+      facebook::jsi::TypedArray typedArray = view.getTypedArray(rt);
+      return bufferOver(typedArray.buffer(rt), typedArray.byteOffset(rt), typedArray.byteLength(rt));
+    }
+
+    // JSI has no type for a DataView.
     if (!isArrayBufferView(rt, view)) {
       return nullptr;
     }
-
-    const facebook::jsi::ArrayBuffer buffer = view.getPropertyAsObject(rt, "buffer").getArrayBuffer(rt);
-    const size_t offset = static_cast<size_t>(view.getProperty(rt, "byteOffset").getNumber());
-    const size_t length = static_cast<jlong>(view.getProperty(rt, "byteLength").getNumber());
-
-    static uint8_t empty = 0;
-    uint8_t* data = length == 0 ? &empty : buffer.data(rt) + offset;
-    return env->NewDirectByteBuffer(data, length);
+    return bufferOver(
+      view.getPropertyAsObject(rt, "buffer").getArrayBuffer(rt),
+      static_cast<size_t>(view.getProperty(rt, "byteOffset").getNumber()),
+      static_cast<size_t>(view.getProperty(rt, "byteLength").getNumber())
+    );
   }
 
   jint JavaScriptObject::getArrayBufferViewKind() const {
     facebook::jsi::Runtime& rt = runtime();
     const facebook::jsi::Object& view = object();
 
+    if (!view.isTypedArray(rt)) {
+      return isArrayBufferView(rt, view) ? static_cast<jint>(kDataViewKind) : -1;
+    }
+    if (view.isUint8Array(rt)) {
+      return static_cast<jint>(kUint8ArrayKind);
+    }
+
     facebook::jsi::Value tag = RuntimeGlobals::get(rt)
       .typedArrayToStringTag()
       .callWithThis(rt, view);
     if (!tag.isString()) {
-      return isArrayBufferView(rt, view) ? static_cast<jint>(kDataViewKind) : -1;
+      return -1;
     }
 
     const std::string name = std::move(tag).getString(rt).utf8(rt);

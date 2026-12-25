@@ -141,7 +141,8 @@ namespace expo::modules::v2 {
 
     /** Whether [value] is an `ArrayBuffer` or a view on one, the bytes `byteViewOf` takes. */
     bool isBinary(facebook::jsi::Runtime& rt, const facebook::jsi::Value& value) {
-      if (value.getObject(rt).isArrayBuffer(rt)) {
+      const facebook::jsi::Object object = value.getObject(rt);
+      if (object.isArrayBuffer(rt) || object.isTypedArray(rt)) {
         return true;
       }
       return RuntimeGlobals::get(rt)
