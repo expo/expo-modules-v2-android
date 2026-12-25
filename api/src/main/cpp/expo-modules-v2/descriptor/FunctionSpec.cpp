@@ -25,6 +25,15 @@ namespace expo::modules::v2::descriptor {
     );
   }
 
+  bool FunctionSpec::onlySharedObjectsNeedLocals() const {
+    return std::ranges::all_of(
+      argTypes,
+      [](const ExpectedType& type) {
+        return type.usesBuffer() || type.isPrimitive() || type.kind() == CppType::SHARED_OBJECT;
+      }
+    );
+  }
+
   bool FunctionSpec::argumentsMayRunJS() const {
     return std::ranges::any_of(
       argTypes,
