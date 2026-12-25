@@ -111,12 +111,61 @@ namespace expo::modules::v2 {
     return decodeFromBufferDynamic(rt, in);
   }
 
+  namespace {
+    /**
+     * [decodeFromBuffer] for a value inside a list or a record, where the same few kinds repeat:
+     * one inlined switch picks those, instead of a call and the two switches of a visit.
+     */
+    ALWAYS_INLINE facebook::jsi::Value decodeNested(
+      const BufferDecoder& decoder,
+      const ExpectedType& type
+    ) {
+      if (type.nullable() && !decoder.in.readPresence()) {
+        return facebook::jsi::Value::null();
+      }
+
+      switch (type.kind()) {
+        case CppType::INT: return decoder.operator()<CppType::INT>();
+        case CppType::DOUBLE: return decoder.operator()<CppType::DOUBLE>();
+        case CppType::BOOLEAN: return decoder.operator()<CppType::BOOLEAN>();
+        case CppType::STRING: return decoder.operator()<CppType::STRING>();
+        default: return type.visit<facebook::jsi::Value>(decoder);
+      }
+    }
+
+    facebook::jsi::Value decodeRecord(const BufferDecoder& decoder, const RecordPropNames& record) {
+      const RecordSchema& schema = *record.schema;
+      facebook::jsi::Object result(decoder.rt);
+      for (size_t i = 0; i < schema.fields.size(); i++) {
+        result.setProperty(
+          decoder.rt,
+          record.fieldNames[i],
+          decodeNested(decoder, schema.fields[i].type)
+        );
+      }
+      return result;
+    }
+  } // namespace
+
   facebook::jsi::Value BufferDecoder::operator()(const ExpectedType::List& listType) const {
     const ExpectedType& elementType = *listType.element;
     const size_t count = in.readCount();
 
+    if (elementType.kind() == CppType::RECORD && count > 0) {
+      // The names are looked up once for the whole list. They stay where they are while it decodes,
+      // also when a nested record adds its own to the cache.
+      const RecordPropNames& record = PropNameIDCache::get(rt).forRecord(rt, elementType.recordSchemaId());
+      const bool nullable = elementType.nullable();
+      return buildJsArray(rt, count, [&](size_t) {
+        if (nullable && !in.readPresence()) {
+          return facebook::jsi::Value::null();
+        }
+        return decodeRecord(*this, record);
+      });
+    }
+
     return buildJsArray(rt, count, [&](size_t) {
-      return decodeFromBuffer(rt, in, elementType);
+      return decodeNested(*this, elementType);
     });
   }
 
@@ -163,18 +212,6 @@ namespace expo::modules::v2 {
   }
 
   facebook::jsi::Value BufferDecoder::operator()(const ExpectedType::Record& recordType) const {
-    const RecordPropNames& record = PropNameIDCache::get(rt).forRecord(rt, recordType.schemaId);
-    const RecordSchema& schema = *record.schema;
-
-    facebook::jsi::Object result(rt);
-    for (size_t i = 0; i < schema.fields.size(); i++) {
-      const RecordFieldSpec& field = schema.fields[i];
-      result.setProperty(
-        rt,
-        record.fieldNames[i],
-        decodeFromBuffer(rt, in, field.type)
-      );
-    }
-    return result;
+    return decodeRecord(*this, PropNameIDCache::get(rt).forRecord(rt, recordType.schemaId));
   }
 }
