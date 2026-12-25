@@ -12,16 +12,54 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 
 @CalledFromNative(by = "expo-modules-v2/jni/JAsyncContext.h")
 class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
-  val dispatcher: JSDispatcher = JSDispatcher(scheduler)
+  /**
+   * The coroutine side of the context. Made on first use, not with the context: the first coroutine
+   * loads dozens of classes, which takes a few milliseconds of the JS thread while the app starts.
+   * See [warmUpCoroutines].
+   */
+  private class Coroutines(scheduler: JSScheduler) {
+    val dispatcher = JSDispatcher(scheduler)
 
-  val scope: CoroutineScope =
-    CoroutineScope(SupervisorJob() + dispatcher + CoroutineName("expo-modules-v2"))
+    val scope: CoroutineScope =
+      CoroutineScope(SupervisorJob() + dispatcher + CoroutineName("expo-modules-v2"))
 
-  internal val exportScope: CoroutineScope = scope + Dispatchers.Unconfined
+    val exportScope: CoroutineScope = scope + Dispatchers.Unconfined
+
+    fun cancel() = scope.cancel(CancellationException("The JavaScript runtime was closed"))
+  }
+
+  /** Written under [closeListeners], so that closing the context never misses it. */
+  @Volatile
+  private var createdCoroutines: Coroutines? = null
+
+  private val coroutines: Coroutines
+    get() = createdCoroutines ?: synchronized(closeListeners) {
+      createdCoroutines ?: Coroutines(scheduler).also {
+        if (isClosed) {
+          it.cancel()
+        }
+        createdCoroutines = it
+      }
+    }
+
+  /**
+   * Loads the classes the first `suspend` export needs, by starting an empty coroutine. Meant for a
+   * background thread, so that the JS thread finds them loaded.
+   */
+  fun warmUpCoroutines() {
+    exportScope.launch { }
+  }
+
+  val dispatcher: JSDispatcher get() = coroutines.dispatcher
+
+  val scope: CoroutineScope get() = coroutines.scope
+
+  internal val exportScope: CoroutineScope get() = coroutines.exportScope
 
   /** The native `JavaScriptRuntime`, or 0 once it is gone. Only read on the JS thread. */
   @Volatile
@@ -51,7 +89,8 @@ class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
         .toList()
         .also { closeListeners.clear() }
     }
-    scope.cancel(CancellationException("The JavaScript runtime was closed"))
+    // Closed above, so coroutines made from here on are cancelled by whoever makes them.
+    createdCoroutines?.cancel()
     scheduler.close()
     listeners.forEach { it.onRuntimeClosed() }
   }
