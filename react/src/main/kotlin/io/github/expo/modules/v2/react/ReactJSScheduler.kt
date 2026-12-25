@@ -30,8 +30,24 @@ class ReactJSScheduler(private val reactContext: ReactContext) : JSScheduler {
   @Volatile
   private var closed = false
 
+  /**
+   * The JS thread, once it has asked. Only that thread stores itself here, so a racy read is either
+   * right or a miss, which falls back to asking [reactContext].
+   */
+  private var jsThread: Thread? = null
+
   override val isOnJSThread: Boolean
-    get() = reactContext.isOnJSQueueThread
+    get() {
+      val current = Thread.currentThread()
+      if (jsThread === current) {
+        return true
+      }
+      if (!reactContext.isOnJSQueueThread) {
+        return false
+      }
+      jsThread = current
+      return true
+    }
 
   override fun post(job: Runnable) {
     if (closed) {
