@@ -9,6 +9,9 @@
 #include <expo-modules-v2/converter/decoders/JniDecode.h>
 #include <expo-modules-v2/converter/encoders/BufferEncode.h>
 #include <expo-modules-v2/converter/encoders/JniEncode.h>
+#include <expo-modules-v2/objects/InstanceRef.h>
+#include <expo-modules-v2/sharedobjects/SharedObjectState.h>
+#include <expo-modules-v2/sharedobjects/SharedObjects.h>
 #include <expo-modules-v2/utils/Throw.h>
 
 #include <array>
@@ -18,6 +21,7 @@
 #include <kolibri/binary/BinaryBuffer.h>
 #include <kolibri/LocalFrame.h>
 #include <kolibri/Ref.h>
+#include <kolibri/defines.h>
 
 
 namespace expo::modules::v2 {
@@ -211,6 +215,87 @@ namespace expo::modules::v2 {
     }
 
     /**
+     * The local references the arguments of one call take, from the moment they are encoded until
+     * the call is over. Where only shared objects take any, one each at most, deleting those is
+     * cheaper than a frame around them. Out of line, since every invoker has one.
+     */
+    class ArgumentLocals {
+    public:
+      NOINLINE ArgumentLocals(JNIEnv* env, const FunctionSpec& spec)
+        : env_(env),
+          spec_(spec),
+          usesFrame_(!spec.onlySharedObjectsNeedLocals()) {
+        if (usesFrame_) {
+          frame_.emplace(env, config::kMaxFunctionArgs);
+        }
+      }
+
+      NOINLINE ~ArgumentLocals() {
+        for (size_t i = 0; i < count_; i++) {
+          env_->DeleteLocalRef(refs_[i]);
+        }
+      }
+
+      ArgumentLocals(const ArgumentLocals&) = delete;
+
+      ArgumentLocals& operator=(const ArgumentLocals&) = delete;
+
+      NOINLINE jvalue encode(
+        facebook::jsi::Runtime& rt,
+        const facebook::jsi::Value& value,
+        const ExpectedType& type
+      ) {
+        const objects::InstanceRef* instance = usesFrame_ ? nullptr : sharedInstanceOf(rt, value, type);
+        if (instance != nullptr && !spec_.argumentsMayRunJS()) {
+          // Nothing can release the object before the call, so its global ref goes as it is, like a
+          // receiver's.
+          if (const jobject global = instance->global(); global != nullptr) {
+            return {.l = global};
+          }
+        }
+
+        const jvalue encoded = encodeToJniValue(env_, rt, value, type);
+        if (usesFrame_ || type.isPrimitive() || encoded.l == nullptr) {
+          return encoded;
+        }
+
+        refs_[count_++] = encoded.l;
+        if (instance != nullptr && instance->global() == nullptr) {
+          // Passed once, it is likely passed again.
+          instance->promote(env_, encoded.l);
+        }
+        return encoded;
+      }
+
+    private:
+      /**
+       * The instance of the shared object [value], if it is exactly of the class [type] asks for.
+       * Null for anything else, which the encoder then converts or refuses.
+       */
+      static const objects::InstanceRef* sharedInstanceOf(
+        facebook::jsi::Runtime& rt,
+        const facebook::jsi::Value& value,
+        const ExpectedType& type
+      ) {
+        if (type.kind() != CppType::SHARED_OBJECT || !value.isObject()) {
+          return nullptr;
+        }
+        const auto* state = sharedobjects::SharedObjects::stateOf(rt, value.getObject(rt));
+        if (state == nullptr || state->released() || state->spec().classId != type.sharedClassId()) {
+          return nullptr;
+        }
+        return &state->instanceRef();
+      }
+
+      JNIEnv* env_;
+      const FunctionSpec& spec_;
+      bool usesFrame_;
+      std::optional<kolibri::LocalFrame> frame_;
+      size_t count_ = 0;
+      std::array<jobject, config::kMaxFunctionArgs> refs_;
+    };
+
+    /**
      * Packs the arguments of a call whose payload did not fit the shared buffer, and returns how
      * many `jvalue` slots that used - which is where the next parameter, if any, goes.
      */
@@ -269,21 +354,19 @@ namespace expo::modules::v2 {
       });
     }
 
-    /** Every argument in its own JNI slot. Returns how many slots that used. */
+    /** Every argument in its own JNI slot. Returns how many slots that used. [locals], if any, keeps their local references. */
     size_t encodeDirectArgs(
       facebook::jsi::Runtime& rt,
       JNIEnv* env,
       const FunctionSpec& spec,
       const facebook::jsi::Value* args,
-      jvalue* values
+      jvalue* values,
+      ArgumentLocals* locals = nullptr
     ) {
       for (size_t i = 0; i < spec.argTypes.size(); i++) {
-        values[i] = encodeToJniValue(
-          env,
-          rt,
-          args[i],
-          spec.argTypes[i]
-        );
+        values[i] = locals != nullptr
+                      ? locals->encode(rt, args[i], spec.argTypes[i])
+                      : encodeToJniValue(env, rt, args[i], spec.argTypes[i]);
       }
       return spec.argTypes.size();
     }
@@ -297,7 +380,8 @@ namespace expo::modules::v2 {
       JNIEnv* env,
       const FunctionSpec& spec,
       const facebook::jsi::Value* args,
-      jvalue* values
+      jvalue* values,
+      ArgumentLocals* locals = nullptr
     ) {
       // The claim ends with this function, not with the call: the payload stays in the buffer for
       // the callee to read, but nothing else may write it until the callee has done so.
@@ -312,7 +396,9 @@ namespace expo::modules::v2 {
         if (type.usesBuffer()) {
           encodeToBuffer(rt, args[i], type, out);
         } else {
-          values[slot] = encodeToJniValue(env, rt, args[i], type);
+          values[slot] = locals != nullptr
+                           ? locals->encode(rt, args[i], type)
+                           : encodeToJniValue(env, rt, args[i], type);
           slot++;
         }
       }
@@ -327,11 +413,12 @@ namespace expo::modules::v2 {
       JNIEnv* env,
       const FunctionSpec& spec,
       jobject receiver,
-      const facebook::jsi::Value* args
+      const facebook::jsi::Value* args,
+      ArgumentLocals* locals = nullptr
     ) {
       std::array<jvalue, config::kMaxFunctionArgs> values{};
 
-      encodeDirectArgs(rt, env, spec, args, values.data());
+      encodeDirectArgs(rt, env, spec, args, values.data(), locals);
 
       return Method({
         .rt = rt,
@@ -350,13 +437,14 @@ namespace expo::modules::v2 {
       JNIEnv* env,
       const FunctionSpec& spec,
       jobject receiver,
-      const facebook::jsi::Value* args
+      const facebook::jsi::Value* args,
+      ArgumentLocals* locals = nullptr
     ) {
       // We need to encode size, so +1
       std::array<jvalue, config::kMaxFunctionArgs + 1> values{};
 
       try {
-        encodeBufferedArgs(rt, env, spec, args, values.data());
+        encodeBufferedArgs(rt, env, spec, args, values.data(), locals);
       } catch (const kolibri::binary::BufferOverflow&) {
         return invokeWithOverflowArgs<Method>(
           rt,
@@ -387,16 +475,17 @@ namespace expo::modules::v2 {
       const facebook::jsi::Value* args
     ) {
       if constexpr (NeedsLocalFrame) {
-        // The frame owns every local created by direct object conversions until the Java call
-        // completes. Primitive-only signatures instantiate the other branch and pay no JNI frame
-        // cost or runtime condition.
-        const kolibri::LocalFrame frame{env, config::kMaxFunctionArgs};
+        // These own every local created by direct object conversions until the Java call completes.
+        // Primitive-only signatures instantiate the other branch and pay no JNI cost or runtime
+        // condition.
+        ArgumentLocals locals{env, spec};
         return invokeWithDirectArgsBody<Method>(
           rt,
           env,
           spec,
           receiver,
-          args
+          args,
+          &locals
         );
       } else {
         return invokeWithDirectArgsBody<Method>(
@@ -418,13 +507,14 @@ namespace expo::modules::v2 {
       const facebook::jsi::Value* args
     ) {
       if constexpr (NeedsLocalFrame) {
-        const kolibri::LocalFrame frame{env, config::kMaxFunctionArgs};
+        ArgumentLocals locals{env, spec};
         return invokeWithBufferedArgsBody<Method>(
           rt,
           env,
           spec,
           receiver,
-          args
+          args,
+          &locals
         );
       } else {
         return invokeWithBufferedArgsBody<Method>(

@@ -34,6 +34,12 @@ namespace expo::modules::v2::descriptor {
     [[nodiscard]] bool needsLocalFrame() const;
 
     /**
+     * Whether every argument that takes a JNI local reference is a shared object, which takes one at
+     * most.
+     */
+    [[nodiscard]] bool onlySharedObjectsNeedLocals() const;
+
+    /**
      * Whether converting the arguments can run JavaScript: reading a record, a list or an untyped
      * value calls the getters on it. Those can do anything, releasing a shared object included.
      */

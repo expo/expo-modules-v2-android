@@ -156,7 +156,13 @@ private class ReleasableTotal @JS constructor(private var total: Int) : SharedOb
 }
 
 @ExpoModule(classes = [ReleasableTotal::class])
-private class ReleasableTotals : Module()
+private class ReleasableTotals : Module() {
+  @JS fun sum(a: ReleasableTotal, b: ReleasableTotal?): Int = a.current() + (b?.current() ?: 0)
+
+  @JS fun sumWith(a: ReleasableTotal, step: TotalStep): Int = a.current() + step.by
+
+  @JS fun same(a: ReleasableTotal): ReleasableTotal = a
+}
 
 /** Declared outside any module, so the module has to list it. */
 @ExpoSharedObject(name = "Renamed")
@@ -1212,6 +1218,41 @@ class SharedObjectTest {
       )
 
       assertEquals(101, ReleasableTotal.last)
+    }
+  }
+
+  @Test
+  fun `an object released by a getter of a later argument is still the one passed`() {
+    HermesRuntime().use { runtime ->
+      runtime.moduleRegistry.register(moduleDefinitionOf<ReleasableTotals>())
+
+      assertEquals(
+        "101",
+        runtime.callReleasing("expo.modules.ReleasableTotals.sumWith(t, { get by() { return releaseIt(); } })"),
+      )
+    }
+  }
+
+  @Test
+  fun `passing an object gives it a global ref, and it is the same object before and after`() {
+    HermesRuntime().use { runtime ->
+      TestSupport.install(runtime)
+      runtime.moduleRegistry.register(moduleDefinitionOf<ReleasableTotals>())
+
+      runtime.evaluate(
+        "globalThis.M = expo.modules.ReleasableTotals; globalThis.a = new M.ReleasableTotal(1); globalThis.b = new M.ReleasableTotal(20);",
+      )
+      assertEquals("false,false", runtime.evaluateAsString("[a, b].map(ExpoTestSupport.__holdsGlobalRef).join()"))
+      assertEquals("21", runtime.evaluateAsString("M.sum(a, b)"))
+      assertEquals("true,true", runtime.evaluateAsString("[a, b].map(ExpoTestSupport.__holdsGlobalRef).join()"))
+
+      assertEquals("21,22,2,1", runtime.evaluateAsString("[M.sum(a, b), M.sum(a, b) + 1, M.sum(a, a), M.sum(a, null)].join()"))
+      assertEquals("true", runtime.evaluateAsString("M.same(a) === a"))
+      // More calls than a thread can have local refs, so none of them may leave one behind.
+      assertEquals("true", runtime.evaluateAsString("for (let i = 0; i < 100000; i++) { M.sum(a, b); } M.sum(a, b) === 21"))
+
+      val error = runtime.evaluateAsString("b.release(); try { M.sum(a, b); 'no error'; } catch (e) { e.message; }")
+      assertTrue("released" in requireNotNull(error), "unexpected message: $error")
     }
   }
 }

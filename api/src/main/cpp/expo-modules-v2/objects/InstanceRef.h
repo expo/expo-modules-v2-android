@@ -16,9 +16,9 @@ namespace expo::modules::v2::objects {
    * global ref of its own.
    *
    * A shared object starts out in a slot and is promoted to a global ref of its own the first time
-   * it is called on, while the budget lasts: an object called once tends to be called again, and
-   * most are never called at all. A promoted instance keeps its slot until it is let go, since a
-   * call on another runtime's thread may be reading it out of there right then.
+   * it is called on or passed to a function, while the budget lasts: an object used once tends to be
+   * used again, and most are never used at all. A promoted instance keeps its slot until it is let
+   * go, since a call on another runtime's thread may be reading it out of there right then.
    */
   class InstanceRef {
   public:
