@@ -4,6 +4,7 @@ import io.github.expo.kolibri.CalledFromNative
 import io.github.expo.modules.v2.args.Bridge
 import io.github.expo.modules.v2.args.Trampoline
 import io.github.expo.modules.v2.core.ExpoModulesV2
+import io.github.expo.modules.v2.core.Preloader
 import io.github.expo.modules.v2.errors.ThrowableHelper
 import io.github.expo.modules.v2.types.TypeDescriptor
 import kotlinx.coroutines.CancellationException
@@ -17,20 +18,18 @@ import kotlinx.coroutines.plus
 
 @CalledFromNative(by = "expo-modules-v2/jni/JAsyncContext.h")
 class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
-  /**
-   * The coroutine side of the context. Made on first use, not with the context: the first coroutine
-   * loads dozens of classes, which takes a few milliseconds of the JS thread while the app starts.
-   * See [warmUpCoroutines].
-   */
   private class Coroutines(scheduler: JSScheduler) {
     val dispatcher = JSDispatcher(scheduler)
 
-    val scope: CoroutineScope =
-      CoroutineScope(SupervisorJob() + dispatcher + CoroutineName("expo-modules-v2"))
+    val scope = CoroutineScope(
+      SupervisorJob() + dispatcher + CoroutineName("expo-modules-v2")
+    )
 
     val exportScope: CoroutineScope = scope + Dispatchers.Unconfined
 
-    fun cancel() = scope.cancel(CancellationException("The JavaScript runtime was closed"))
+    fun cancel() {
+      scope.cancel(CancellationException("The JavaScript runtime was closed"))
+    }
   }
 
   /** Written under [closeListeners], so that closing the context never misses it. */
@@ -47,24 +46,23 @@ class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
       }
     }
 
-  /**
-   * Loads the classes the first `suspend` export needs, by starting an empty coroutine. Meant for
-   * [io.github.expo.modules.v2.core.Preloader], so that the JS thread finds them loaded.
-   */
-  fun warmUpCoroutines() {
-    exportScope.launch { }
-  }
+  val dispatcher: JSDispatcher
+    get() = coroutines.dispatcher
 
-  val dispatcher: JSDispatcher get() = coroutines.dispatcher
+  val scope: CoroutineScope
+    get() = coroutines.scope
 
-  val scope: CoroutineScope get() = coroutines.scope
-
-  internal val exportScope: CoroutineScope get() = coroutines.exportScope
+  internal val exportScope: CoroutineScope
+    get() = coroutines.exportScope
 
   /** The native `JavaScriptRuntime`, or 0 once it is gone. Only read on the JS thread. */
   @Volatile
   internal var runtimePointer: Long = 0
     private set
+
+  init {
+    Preloader.preload("coroutines") { exportScope.launch { } }
+  }
 
   internal fun attach(pointer: Long) {
     runtimePointer = pointer

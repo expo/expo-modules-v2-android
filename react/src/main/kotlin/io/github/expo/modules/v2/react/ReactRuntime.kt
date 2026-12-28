@@ -4,7 +4,6 @@ import com.facebook.react.bridge.ReactApplicationContext
 import io.github.expo.kolibri.CalledFromNative
 import io.github.expo.kolibri.NativePointer
 import io.github.expo.modules.v2.async.AsyncContext
-import io.github.expo.modules.v2.core.Preloader
 import io.github.expo.modules.v2.jsi.AttachedRuntime
 import io.github.expo.modules.v2.jsi.JavaScriptRuntime
 import io.github.expo.modules.v2.modules.ModuleRegistry
@@ -106,9 +105,6 @@ class ReactRuntime private constructor(
       )
       // Only possible after the runtime exists, and required before the first async export settles.
       scheduler.drainMicrotasks = { runtime.drainMicrotasks() }
-      // Off the JS thread, which is busy starting the app and would otherwise load all of it itself.
-      val asyncContext = runtime.asyncContext
-      Preloader.preload("coroutines") { asyncContext.warmUpCoroutines() }
       return runtime
     }
 

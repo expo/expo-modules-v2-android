@@ -7,6 +7,7 @@ import io.github.expo.kolibri.NativePointer
 import io.github.expo.modules.v2.ExpoContext
 import io.github.expo.modules.v2.ExpoObject
 import io.github.expo.modules.v2.async.AsyncContext
+import io.github.expo.modules.v2.core.Preloader
 import io.github.expo.modules.v2.modules.ModuleRegistry
 import java.lang.ref.WeakReference
 import kotlin.time.Duration
@@ -65,7 +66,8 @@ abstract class JavaScriptRuntime protected constructor(
    * Runs the engine's microtask queue until it is empty, so `.then` callbacks fire. Returns
    * whether the queue is now empty.
    */
-  @NativeMethod external fun drainMicrotasks(): Boolean
+  @NativeMethod
+  external fun drainMicrotasks(): Boolean
 
   /**
    * Settles every promise whose coroutine has finished, then runs the `.then` callbacks that
