@@ -21,7 +21,8 @@ namespace expo::modules::v2::descriptor {
           needsLocalFrame(),
           async
         )
-      ) {
+      ),
+      mayRunJSBeforeCall_(argumentsMayRunJS()) {
   }
 
   facebook::jsi::Value HostFunctionSpec::invoke(

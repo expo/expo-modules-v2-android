@@ -130,6 +130,34 @@ private class Widgets : Module() {
   fun hidden(): Hidden = Hidden.create()
 }
 
+@Record
+private data class TotalStep(val by: Int) : io.github.expo.modules.v2.records.Record
+
+/** Its exports take arguments that read JavaScript getters, which can release the object being called. */
+@ExpoSharedObject
+private class ReleasableTotal @JS constructor(private var total: Int) : SharedObject() {
+  @JS fun current(): Int = total
+
+  @JS fun plus(step: TotalStep): Int = total + step.by
+
+  @JS suspend fun plusLater(step: TotalStep): Int = total + step.by
+
+  @JS
+  var history: List<Int>
+    get() = listOf(total)
+    set(value) {
+      last = total + value.sum()
+    }
+
+  companion object {
+    /** What the last write to any [history] added up to. */
+    var last: Int = 0
+  }
+}
+
+@ExpoModule(classes = [ReleasableTotal::class])
+private class ReleasableTotals : Module()
+
 /** Declared outside any module, so the module has to list it. */
 @ExpoSharedObject(name = "Renamed")
 private class Badge(private val n: Int) : SharedObject() {
@@ -1135,6 +1163,55 @@ class SharedObjectTest {
       // Handed over again, the instance keeps its facade and is not asked a second time.
       assertEquals("true", runtime.evaluateAsString("b === expo.modules.Bitmaps.current()"))
       assertEquals(1, requireNotNull(module.last).pressureReads)
+    }
+  }
+
+  /**
+   * [call] on a `ReleasableTotal` of 100 whose argument's getter, `releaseIt()`, releases it. The object is
+   * called once before, so it has a global reference of its own, and others are made after the
+   * release, which would take that reference's place.
+   */
+  private fun HermesRuntime.callReleasing(call: String): String? = evaluateAsString(
+    """
+    globalThis.t = new expo.modules.ReleasableTotals.ReleasableTotal(100);
+    t.current();
+    globalThis.kept = [];
+    globalThis.releaseIt = () => {
+      t.release();
+      for (let i = 0; i < 100; i++) {
+        const other = new expo.modules.ReleasableTotals.ReleasableTotal(i);
+        other.current();
+        kept.push(other);
+      }
+      return 1;
+    };
+    $call
+    """.trimIndent(),
+  )
+
+  @Test
+  fun `an object released by a getter of its call's argument is still the one called`() {
+    HermesRuntime().use { runtime ->
+      runtime.moduleRegistry.register(moduleDefinitionOf<ReleasableTotals>())
+
+      assertEquals("101", runtime.callReleasing("t.plus({ get by() { return releaseIt(); } })"))
+
+      val error = runtime.evaluateAsString("try { t.current(); 'no error'; } catch (e) { e.message; }")
+      assertTrue("released" in requireNotNull(error), "unexpected message: $error")
+    }
+  }
+
+  @Test
+  fun `an object released while a property is written is still the one written to`() {
+    HermesRuntime().use { runtime ->
+      runtime.moduleRegistry.register(moduleDefinitionOf<ReleasableTotals>())
+      ReleasableTotal.last = 0
+
+      runtime.callReleasing(
+        "const list = [0]; Object.defineProperty(list, 0, { get: releaseIt }); t.history = list; ''",
+      )
+
+      assertEquals(101, ReleasableTotal.last)
     }
   }
 }

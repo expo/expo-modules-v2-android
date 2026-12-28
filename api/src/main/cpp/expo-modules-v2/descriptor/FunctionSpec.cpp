@@ -25,6 +25,31 @@ namespace expo::modules::v2::descriptor {
     );
   }
 
+  bool FunctionSpec::argumentsMayRunJS() const {
+    return std::ranges::any_of(
+      argTypes,
+      [](const ExpectedType& type) {
+        switch (type.kind()) {
+          // Scalars, and references that are taken without looking inside.
+          case CppType::BOOLEAN:
+          case CppType::INT:
+          case CppType::LONG:
+          case CppType::FLOAT:
+          case CppType::DOUBLE:
+          case CppType::UNIT:
+          case CppType::STRING:
+          case CppType::JS_VALUE:
+          case CppType::JS_OBJECT:
+          case CppType::SHARED_OBJECT:
+          case CppType::FUNCTION:
+            return false;
+          default:
+            return true;
+        }
+      }
+    );
+  }
+
   std::string FunctionSpec::functionSignature() const {
     std::string signature = "(";
     for (const ExpectedType& type: argTypes) {

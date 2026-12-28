@@ -33,6 +33,12 @@ namespace expo::modules::v2::descriptor {
 
     [[nodiscard]] bool needsLocalFrame() const;
 
+    /**
+     * Whether converting the arguments can run JavaScript: reading a record, a list or an untyped
+     * value calls the getters on it. Those can do anything, releasing a shared object included.
+     */
+    [[nodiscard]] bool argumentsMayRunJS() const;
+
   protected:
     [[nodiscard]] std::string functionSignature() const;
   };

@@ -17,9 +17,13 @@ namespace expo::modules::v2::descriptor {
       size_t count
     ) const;
 
+    /** `argumentsMayRunJS()`, worked out once. */
+    [[nodiscard]] bool mayRunJSBeforeCall() const { return mayRunJSBeforeCall_; }
+
   private:
     void resolve(JNIEnv* env) const;
 
     FunctionInvoker invoker_;
+    bool mayRunJSBeforeCall_;
   };
 }
