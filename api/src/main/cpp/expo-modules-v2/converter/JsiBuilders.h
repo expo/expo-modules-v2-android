@@ -49,9 +49,11 @@ namespace expo::modules::v2 {
       }
     }
 
-    ALWAYS_INLINE void append(facebook::jsi::Value value) {
+    /** Appends the value [makeOne] returns, constructed in its staging slot. */
+    template<typename MakeOne>
+    ALWAYS_INLINE void append(MakeOne&& makeOne) {
       std::byte* index = storage_ + pending_ * sizeof(facebook::jsi::Value);
-      new(index) facebook::jsi::Value(std::move(value));
+      new(index) facebook::jsi::Value(makeOne());
       if (++pending_ == capacity_) [[unlikely]] {
         flush();
       }
@@ -74,7 +76,11 @@ namespace expo::modules::v2 {
 
     void release() noexcept {
       for (size_t i = 0; i < pending_; i++) {
-        slot(i)->~Value();
+        // The destructor is a call into libjsi, and does nothing for a number or a boolean.
+        const facebook::jsi::Value* value = slot(i);
+        if (!value->isNumber() && !value->isBool()) {
+          value->~Value();
+        }
       }
       pending_ = 0;
     }
@@ -92,7 +98,7 @@ namespace expo::modules::v2 {
     facebook::jsi::Array result(rt, 0);
     JsArrayAppender appender(rt, result);
     for (size_t i = 0; i < count; i++) {
-      appender.append(makeOne(i));
+      appender.append([&] { return makeOne(i); });
     }
     appender.flush();
     return result;
@@ -115,7 +121,7 @@ namespace expo::modules::v2 {
     facebook::jsi::Array result(rt, 0);
     JsArrayAppender appender(rt, result, static_cast<size_t>(array->size(env)));
     array->forEach(env, [&](const jsize, const Element element) {
-      appender.append(makeOne(element));
+      appender.append([&] { return makeOne(element); });
     });
     appender.flush();
     return result;
