@@ -1,7 +1,6 @@
 #pragma once
 
 #include <optional>
-#include <string>
 #include <string_view>
 
 #include <jni.h>
@@ -14,9 +13,9 @@
 namespace expo::modules::v2 {
   /** What JavaScript learns about a throwable: the fields of the error it becomes. */
   struct ThrowableDetails {
-    std::string code;
-    std::string message;
-    std::string stack;
+    kolibri::Ref<kolibri::JString> code;
+    kolibri::Ref<kolibri::JString> message;
+    kolibri::Ref<kolibri::JString> stack;
   };
 
   struct JThrowable : kolibri::JavaClass<JThrowable> {

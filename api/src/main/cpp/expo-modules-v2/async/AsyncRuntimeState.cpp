@@ -235,6 +235,10 @@ namespace expo::modules::v2::async {
     settle(id, std::move(value), false);
   }
 
+  void AsyncRuntimeState::rejectWithValue(const uint64_t id, facebook::jsi::Value&& reason) {
+    settle(id, std::move(reason), true);
+  }
+
   void AsyncRuntimeState::resolveFromBuffer(
     facebook::jsi::Runtime& rt,
     JNIEnv* env,
@@ -270,16 +274,17 @@ namespace expo::modules::v2::async {
 
   void AsyncRuntimeState::reject(
     facebook::jsi::Runtime& rt,
+    JNIEnv* env,
     const uint64_t id,
-    const std::string& code,
-    const std::string& message,
-    const std::string& stack
+    jstring code,
+    jstring message,
+    jstring stack
   ) {
     if (!pending_.contains(id)) {
       return;
     }
 
-    facebook::jsi::Object error = createNativeError(rt, code, message, stack);
+    facebook::jsi::Object error = createNativeError(rt, env, code, message, stack);
     settle(id, facebook::jsi::Value(std::move(error)), true);
   }
 } // namespace expo::modules::v2::async

@@ -19,6 +19,12 @@ namespace expo::modules::v2 {
     const jvalue* args;
   };
 
+  /**
+   * Calls into Java and converts what it returns. When Java throws, the result is `null` - which
+   * few functions return, unlike `undefined` - and the exception stays pending. The function
+   * JavaScript called turns it into an error, because a throw from there has the fewest frames to
+   * unwind.
+   */
   using JniMethodInvoker = facebook::jsi::Value (*)(const JniMethodCall& call);
 
   using FunctionInvoker = facebook::jsi::Value (*)(
@@ -29,6 +35,11 @@ namespace expo::modules::v2 {
     const facebook::jsi::Value* args,
     size_t count
   );
+
+  /** Whether the [FunctionInvoker] that returned [result] left a Java exception pending. */
+  ALWAYS_INLINE bool leftPendingException(JNIEnv* env, const facebook::jsi::Value& result) {
+    return result.isNull() && env->ExceptionCheck();
+  }
 
   HIDDEN FunctionInvoker selectStaticObjectInvoker(bool hasBufferedArgs, bool needsLocalFrame);
 

@@ -1,9 +1,6 @@
 #include <expo-modules-v2/jni/JAsyncContext.h>
 
-#include <string>
-
 #include <kolibri/native_method.h>
-#include <kolibri/string_utils.h>
 
 #include <expo-modules-v2/async/AsyncRuntimeState.h>
 #include <expo-modules-v2/jsi/JavaScriptRuntime.h>
@@ -89,10 +86,11 @@ namespace expo::modules::v2 {
       if (async::AsyncRuntimeState* state = runtime->asyncState()) {
         state->reject(
           runtime->runtime(),
+          env,
           static_cast<uint64_t>(id),
-          kolibri::toStdString(env, code),
-          kolibri::toStdString(env, message),
-          stack != nullptr ? kolibri::toStdString(env, stack) : std::string{}
+          code,
+          message,
+          stack
         );
       }
     }

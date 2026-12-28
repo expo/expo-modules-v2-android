@@ -9,6 +9,7 @@
 #include <kolibri/exception.h>
 #include <kolibri/utils.h>
 
+#include <expo-modules-v2/jsi/NativeError.h>
 #include <expo-modules-v2/utils/Throw.h>
 
 namespace expo::modules::v2::descriptor {
@@ -30,10 +31,14 @@ namespace expo::modules::v2::descriptor {
     const facebook::jsi::Value* args,
     const size_t count
   ) const {
+    JNIEnv* env = nullptr;
     try {
-      JNIEnv* env = kolibri::getEnv();
+      env = kolibri::getEnv();
       resolve(env);
-      return invoker_(rt, env, *this, receiver, args, count);
+      facebook::jsi::Value result = invoker_(rt, env, *this, receiver, args, count);
+      if (!leftPendingException(env, result)) [[likely]] {
+        return result;
+      }
     } catch (const facebook::jsi::JSError&) {
       throw;
     } catch (const ConversionError& e) {
@@ -42,6 +47,11 @@ namespace expo::modules::v2::descriptor {
     } catch (const std::exception& e) {
       throwJSError(rt, {"native call failed: ", e.what()});
     }
+
+    // Outside the `try`, or the first handler would catch the error and throw it again. Android's
+    // unwinder searches every loaded library for each frame it passes, so that costs more than the
+    // rest of the call.
+    throwPendingAsJSError(rt, env);
   }
 
   void HostFunctionSpec::resolve(JNIEnv* env) const {
