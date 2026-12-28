@@ -4,10 +4,10 @@ import com.facebook.react.bridge.ReactApplicationContext
 import io.github.expo.kolibri.CalledFromNative
 import io.github.expo.kolibri.NativePointer
 import io.github.expo.modules.v2.async.AsyncContext
+import io.github.expo.modules.v2.core.Preloader
 import io.github.expo.modules.v2.jsi.AttachedRuntime
 import io.github.expo.modules.v2.jsi.JavaScriptRuntime
 import io.github.expo.modules.v2.modules.ModuleRegistry
-import kotlin.concurrent.thread
 
 /**
  * A [JavaScriptRuntime] attached to the `jsi::Runtime` React Native created.
@@ -108,7 +108,7 @@ class ReactRuntime private constructor(
       scheduler.drainMicrotasks = { runtime.drainMicrotasks() }
       // Off the JS thread, which is busy starting the app and would otherwise load all of it itself.
       val asyncContext = runtime.asyncContext
-      thread(name = "expo-modules-v2-warmup", isDaemon = true) { asyncContext.warmUpCoroutines() }
+      Preloader.preload("coroutines") { asyncContext.warmUpCoroutines() }
       return runtime
     }
 

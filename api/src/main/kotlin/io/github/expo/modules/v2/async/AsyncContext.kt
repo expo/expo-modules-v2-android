@@ -48,8 +48,8 @@ class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
     }
 
   /**
-   * Loads the classes the first `suspend` export needs, by starting an empty coroutine. Meant for a
-   * background thread, so that the JS thread finds them loaded.
+   * Loads the classes the first `suspend` export needs, by starting an empty coroutine. Meant for
+   * [io.github.expo.modules.v2.core.Preloader], so that the JS thread finds them loaded.
    */
   fun warmUpCoroutines() {
     exportScope.launch { }
