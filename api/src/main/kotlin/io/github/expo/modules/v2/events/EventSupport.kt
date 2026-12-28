@@ -95,6 +95,9 @@ object EventSupport {
           event.index,
           Trampoline.writeResult(payload, descriptor),
         )
+      } else if (descriptor is TypeDescriptor.Primitive && payload is Number) {
+        // JavaScript has one number type, so every numeric payload crosses as the double it becomes.
+        EventNatives.emitNumber(pointer, owner.objectId, event.index, payload.toDouble())
       } else {
         EventNatives.emit(
           pointer,
@@ -123,11 +126,17 @@ internal object EventNatives {
   fun emit(runtimePointer: Long, objectId: Long, index: Int, value: Any?) =
     nativeEmit(runtimePointer, objectId, index, value)
 
+  fun emitNumber(runtimePointer: Long, objectId: Long, index: Int, value: Double) =
+    nativeEmitNumber(runtimePointer, objectId, index, value)
+
   fun emitBuffered(runtimePointer: Long, objectId: Long, index: Int, payloadLength: Int) =
     nativeEmitBuffered(runtimePointer, objectId, index, payloadLength)
 
   @JvmStatic
   private external fun nativeEmit(runtimePointer: Long, objectId: Long, index: Int, value: Any?)
+
+  @JvmStatic
+  private external fun nativeEmitNumber(runtimePointer: Long, objectId: Long, index: Int, value: Double)
 
   @JvmStatic
   private external fun nativeEmitBuffered(runtimePointer: Long, objectId: Long, index: Int, payloadLength: Int)

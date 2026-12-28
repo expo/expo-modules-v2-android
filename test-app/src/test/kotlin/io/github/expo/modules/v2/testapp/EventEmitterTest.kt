@@ -94,6 +94,28 @@ private class Watcher : Module() {
   fun create(): Player = Player().also { last = it }
 }
 
+/** Numeric payloads, which cross unboxed, and the ones next to them that do not. */
+@ExpoModule
+private class Gauge : Module() {
+  @Event
+  val onInt = event<Int>()
+
+  @Event
+  val onLong = event<Long>()
+
+  @Event
+  val onFloat = event<Float>()
+
+  @Event
+  val onDouble = event<Double>()
+
+  @Event
+  val onBool = event<Boolean>()
+
+  @Event
+  val onMaybe = event<Int?>()
+}
+
 /** A module with no events at all still carries the emitter members. */
 @ExpoModule
 private class Silent : Module() {
@@ -206,6 +228,46 @@ class EventEmitterTest {
       watcher.onPlayer.emit(requireNotNull(watcher.last))
 
       assertEquals("3,300000,a|b,true", runtime.evaluateAsString("seen.join()"))
+    }
+  }
+
+  @Test
+  fun `numeric payloads of every type reach JavaScript`() {
+    HermesRuntime().use { runtime ->
+      val gauge = Gauge()
+      runtime.moduleRegistry.register(moduleDefinitionOf<Gauge>(), gauge)
+      runtime.recordSeen()
+      runtime.evaluate(
+        """
+        for (const name of ['int', 'long', 'float', 'double', 'bool', 'maybe']) {
+          expo.modules.Gauge.addListener(name, (v) => seen.push(typeof v + ' ' + (Object.is(v, -0) ? '-0' : v)));
+        }
+        """.trimIndent(),
+      )
+      fun seen() = runtime.evaluateAsString("seen.splice(0).join()")
+
+      gauge.onInt.emit(Int.MIN_VALUE)
+      gauge.onInt.emit(Int.MAX_VALUE)
+      assertEquals("number -2147483648,number 2147483647", seen())
+
+      gauge.onLong.emit(-1L)
+      gauge.onLong.emit(1L shl 53)
+      assertEquals("number -1,number 9007199254740992", seen())
+
+      gauge.onFloat.emit(0.5f)
+      gauge.onFloat.emit(0.1f)
+      assertEquals("number 0.5,number 0.10000000149011612", seen())
+
+      gauge.onDouble.emit(0.1)
+      gauge.onDouble.emit(-0.0)
+      gauge.onDouble.emit(Double.NaN)
+      gauge.onDouble.emit(Double.NEGATIVE_INFINITY)
+      assertEquals("number 0.1,number -0,number NaN,number -Infinity", seen())
+
+      gauge.onBool.emit(true)
+      gauge.onMaybe.emit(7)
+      gauge.onMaybe.emit(null)
+      assertEquals("boolean true,number 7,object null", seen())
     }
   }
 
