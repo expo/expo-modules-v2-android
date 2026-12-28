@@ -7,7 +7,6 @@ import io.github.expo.kolibri.NativePointer
 import io.github.expo.modules.v2.ExpoContext
 import io.github.expo.modules.v2.ExpoObject
 import io.github.expo.modules.v2.async.AsyncContext
-import io.github.expo.modules.v2.core.Preloader
 import io.github.expo.modules.v2.modules.ModuleRegistry
 import java.lang.ref.WeakReference
 import kotlin.time.Duration

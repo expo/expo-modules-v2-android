@@ -8,6 +8,10 @@ import java.util.concurrent.TimeUnit
 import kotlin.time.Duration
 import kotlin.time.Duration.Companion.seconds
 
+/**
+ * Runs work ahead of time on a background thread. A task must be optional, as it may never run, and
+ * must not touch the JavaScript runtime or the shared binary buffer, which belong to the JS thread.
+ */
 object Preloader {
   private val queue = PreloadQueue()
 
@@ -28,16 +32,18 @@ object Preloader {
 /** The queue behind [Preloader], separate so that tests can make their own. */
 internal class PreloadQueue(
   threadName: String = "expo-modules-v2-preload",
-  keepAlive: Duration = 2.seconds,
+  // Not a `Duration`: the JS thread would load its classes here, which takes longer than starting
+  // the thread.
+  keepAliveMillis: Long = 2_000,
 ) {
   typealias Task = () -> Unit
 
   // No core thread and at most one: the executor starts a thread for the first task, runs the queue
-  // in order, and lets the thread end once it has been idle for [keepAlive].
+  // in order, and lets the thread end once it has been idle for [keepAliveMillis].
   private val executor = ThreadPoolExecutor(
     0,
     1,
-    keepAlive.inWholeMilliseconds,
+    keepAliveMillis,
     TimeUnit.MILLISECONDS,
     LinkedBlockingQueue(),
   ) { runnable ->
@@ -67,7 +73,6 @@ internal class PreloadQueue(
     }
     return marker.await(timeout.inWholeNanoseconds, TimeUnit.NANOSECONDS)
   }
-
 
   private fun Task.runSafe(name: String) {
     runCatching { invoke() }

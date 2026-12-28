@@ -32,6 +32,9 @@ class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
     }
   }
 
+  private val closeListeners = LinkedHashSet<RuntimeCloseListener>()
+  private var isClosed = false
+
   /** Written under [closeListeners], so that closing the context never misses it. */
   @Volatile
   private var createdCoroutines: Coroutines? = null
@@ -61,6 +64,7 @@ class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
     private set
 
   init {
+    // The task can start before the constructor ends, so everything it uses is declared above.
     Preloader.preload("coroutines") { exportScope.launch { } }
   }
 
@@ -92,9 +96,6 @@ class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
     scheduler.close()
     listeners.forEach { it.onRuntimeClosed() }
   }
-
-  private val closeListeners = LinkedHashSet<RuntimeCloseListener>()
-  private var isClosed = false
 
   internal fun addCloseListener(listener: RuntimeCloseListener): Boolean =
     synchronized(closeListeners) {
