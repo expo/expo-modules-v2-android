@@ -65,7 +65,8 @@ abstract class JavaScriptRuntime protected constructor(
    * Runs the engine's microtask queue until it is empty, so `.then` callbacks fire. Returns
    * whether the queue is now empty.
    */
-  @NativeMethod external fun drainMicrotasks(): Boolean
+  @NativeMethod
+  external fun drainMicrotasks(): Boolean
 
   /**
    * Settles every promise whose coroutine has finished, then runs the `.then` callbacks that

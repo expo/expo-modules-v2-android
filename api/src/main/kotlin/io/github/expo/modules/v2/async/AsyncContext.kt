@@ -4,6 +4,7 @@ import io.github.expo.kolibri.CalledFromNative
 import io.github.expo.modules.v2.args.Bridge
 import io.github.expo.modules.v2.args.Trampoline
 import io.github.expo.modules.v2.core.ExpoModulesV2
+import io.github.expo.modules.v2.core.Preloader
 import io.github.expo.modules.v2.errors.ThrowableHelper
 import io.github.expo.modules.v2.types.TypeDescriptor
 import kotlinx.coroutines.CancellationException
@@ -12,21 +13,60 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 
 @CalledFromNative(by = "expo-modules-v2/jni/JAsyncContext.h")
 class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
-  val dispatcher: JSDispatcher = JSDispatcher(scheduler)
+  private class Coroutines(scheduler: JSScheduler) {
+    val dispatcher = JSDispatcher(scheduler)
 
-  val scope: CoroutineScope =
-    CoroutineScope(SupervisorJob() + dispatcher + CoroutineName("expo-modules-v2"))
+    val scope = CoroutineScope(
+      SupervisorJob() + dispatcher + CoroutineName("expo-modules-v2")
+    )
 
-  internal val exportScope: CoroutineScope = scope + Dispatchers.Unconfined
+    val exportScope: CoroutineScope = scope + Dispatchers.Unconfined
+
+    fun cancel() {
+      scope.cancel(CancellationException("The JavaScript runtime was closed"))
+    }
+  }
+
+  private val closeListeners = LinkedHashSet<RuntimeCloseListener>()
+  private var isClosed = false
+
+  /** Written under [closeListeners], so that closing the context never misses it. */
+  @Volatile
+  private var createdCoroutines: Coroutines? = null
+
+  private val coroutines: Coroutines
+    get() = createdCoroutines ?: synchronized(closeListeners) {
+      createdCoroutines ?: Coroutines(scheduler).also {
+        if (isClosed) {
+          it.cancel()
+        }
+        createdCoroutines = it
+      }
+    }
+
+  val dispatcher: JSDispatcher
+    get() = coroutines.dispatcher
+
+  val scope: CoroutineScope
+    get() = coroutines.scope
+
+  internal val exportScope: CoroutineScope
+    get() = coroutines.exportScope
 
   /** The native `JavaScriptRuntime`, or 0 once it is gone. Only read on the JS thread. */
   @Volatile
   internal var runtimePointer: Long = 0
     private set
+
+  init {
+    // The task can start before the constructor ends, so everything it uses is declared above.
+    Preloader.preload("coroutines") { exportScope.launch { } }
+  }
 
   internal fun attach(pointer: Long) {
     runtimePointer = pointer
@@ -51,13 +91,11 @@ class AsyncContext(val scheduler: JSScheduler = DefaultJSScheduler()) {
         .toList()
         .also { closeListeners.clear() }
     }
-    scope.cancel(CancellationException("The JavaScript runtime was closed"))
+    // Closed above, so coroutines made from here on are cancelled by whoever makes them.
+    createdCoroutines?.cancel()
     scheduler.close()
     listeners.forEach { it.onRuntimeClosed() }
   }
-
-  private val closeListeners = LinkedHashSet<RuntimeCloseListener>()
-  private var isClosed = false
 
   internal fun addCloseListener(listener: RuntimeCloseListener): Boolean =
     synchronized(closeListeners) {

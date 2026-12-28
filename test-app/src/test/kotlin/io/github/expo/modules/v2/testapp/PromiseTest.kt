@@ -20,6 +20,10 @@ import kotlin.concurrent.thread
 import kotlin.test.Test
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertTrue
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.launch
 
 /** Settles every promise it hands out from a thread of its own, after the export returned. */
 @ExpoSharedObject
@@ -305,6 +309,20 @@ class PromiseTest {
       "a:done,b:done,c:done",
       runtime.awaitSettled("out.length === 3 ? out.slice().sort().join(',') : null"),
     )
+  }
+
+  @Test
+  fun `closing a context cancels its coroutines, also those started afterwards`() {
+    val used = AsyncContext()
+    val running = used.scope.launch { awaitCancellation() }
+    used.invalidate()
+    assertTrue(running.isCancelled)
+
+    // The scope is made on first use, which here comes after the context closed.
+    val unused = AsyncContext()
+    unused.invalidate()
+    assertFalse(unused.scope.isActive)
+    assertTrue(unused.scope.launch { }.isCancelled)
   }
 
   /**
