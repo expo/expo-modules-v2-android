@@ -1,6 +1,7 @@
 package io.github.expo.modules.v2.jsi
 
 import io.github.expo.modules.v2.JavaScriptException
+import io.github.expo.modules.v2.args.Trampoline
 import io.github.expo.modules.v2.async.AsyncContext
 import io.github.expo.modules.v2.async.Promise
 import io.github.expo.modules.v2.async.RuntimeCloseListener
@@ -27,15 +28,9 @@ internal class JSFunctionCaller(
   }
 
   private fun callOnJSThread(args: Array<Any?>): Any? {
-    var outcome: Result<Any?>? = null
-    // TODO(@lukmccall): can we use binary buffer to pass data?
-    handle.call(
-      toBridge(args),
-      Settlement { outcome = it },
-      settleNow = true
-    )
-    return checkNotNull(outcome) { "The JavaScript function reported no outcome" }
-      .getOrThrow()
+    val outcome = ImmediateOutcome()
+    callNative(args, outcome, settleNow = true)
+    return outcome.getOrThrow()
   }
 
   private fun callAndWait(args: Array<Any?>): Any? {
@@ -109,7 +104,7 @@ internal class JSFunctionCaller(
 
     asyncContext.scheduler.postOrExecuteIfOnJsThread {
       try {
-        handle.call(toBridge(args), settlement, settleNow = false)
+        callNative(args, settlement, settleNow = false)
       } catch (throwable: Throwable) {
         settlement.fail(throwable)
       } finally {
@@ -118,11 +113,18 @@ internal class JSFunctionCaller(
     }
   }
 
-  private fun toBridge(args: Array<Any?>): Array<Any?> {
+  private fun callNative(args: Array<Any?>, callback: JavaScriptFunctionCallback, settleNow: Boolean) {
     check(args.size == params.size) {
       "The function takes ${params.size} argument(s), but was called with ${args.size}"
     }
-    return Array(args.size) { params[it].toJni(args[it]) }
+    if (handle.buffersArguments) {
+      val payloadLength = Trampoline.writeCallbackArguments(params, args)
+      if (payloadLength != Trampoline.OVERFLOW_ARGUMENTS) {
+        handle.callBuffered(payloadLength, callback, settleNow)
+        return
+      }
+    }
+    handle.call(Array(args.size) { params[it].toJni(args[it]) }, callback, settleNow)
   }
 
   private fun fromBridge(value: Any?): Any? =
@@ -132,6 +134,38 @@ internal class JSFunctionCaller(
     outcome.fold(::resolve, ::reject)
   }
 
+  /** The outcome of a call that settles before it returns, so on one thread and exactly once. */
+  private inner class ImmediateOutcome : JavaScriptFunctionCallback() {
+    private var settled = false
+    private var value: Any? = null
+    private var failure: Throwable? = null
+
+    override fun resolve(value: Any?) = settle { fromBridge(value) }
+
+    override fun resolveBuffered() = settle { Trampoline.readCallbackResult(returns) }
+
+    override fun reject(code: String, message: String, stack: String?) {
+      settled = true
+      failure = JavaScriptException(message, code, stack)
+    }
+
+    /** Native code called this, so a result that does not convert is kept for the caller to throw. */
+    private inline fun settle(convert: () -> Any?) {
+      settled = true
+      try {
+        value = convert()
+      } catch (throwable: Throwable) {
+        failure = throwable
+      }
+    }
+
+    fun getOrThrow(): Any? {
+      check(settled) { "The JavaScript function reported no outcome" }
+      failure?.let { throw it }
+      return value
+    }
+  }
+
   private inner class Settlement(
     private val onSettled: (Result<Any?>) -> Unit,
   ) : JavaScriptFunctionCallback(), RuntimeCloseListener {
@@ -139,6 +173,10 @@ internal class JSFunctionCaller(
 
     override fun resolve(value: Any?) {
       finish(runCatching { fromBridge(value) })
+    }
+
+    override fun resolveBuffered() {
+      finish(runCatching { Trampoline.readCallbackResult(returns) })
     }
 
     override fun reject(code: String, message: String, stack: String?) {

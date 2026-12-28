@@ -1,5 +1,6 @@
 #include <expo-modules-v2/decoders/ExpectedTypeDecoder.h>
 
+#include <algorithm>
 #include <memory>
 #include <stdexcept>
 #include <string>
@@ -121,12 +122,16 @@ namespace expo::modules::v2::decoders {
             params.push_back(decodeImp(false));
           }
           ExpectedType returns = decodeImp(false);
+          const bool buffersParams = std::ranges::all_of(params, &ExpectedType::bufferSafe);
+          const bool buffersResult = returns.kind() != CppType::UNIT && returns.bufferSafe();
 
           return ExpectedType::function(
             FunctionSignature{
               .params = std::move(params),
               .returns = std::move(returns),
-              .isSuspend = isSuspend
+              .isSuspend = isSuspend,
+              .buffersParams = buffersParams,
+              .buffersResult = buffersResult
             },
             nullable
           );

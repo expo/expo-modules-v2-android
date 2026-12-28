@@ -1,22 +1,27 @@
 #include <expo-modules-v2/jsi/JavaScriptFunction.h>
 
+#include <array>
 #include <atomic>
 #include <exception>
 #include <memory>
 #include <optional>
 #include <string>
 #include <utility>
-#include <vector>
 
 #include <kolibri/LocalFrame.h>
 #include <kolibri/array.h>
+#include <kolibri/binary/BinaryBuffer.h>
+#include <kolibri/binary/BinaryReader.h>
 #include <kolibri/class.h>
 #include <kolibri/env.h>
 #include <kolibri/native_method.h>
 #include <kolibri/string_utils.h>
 
+#include <expo-modules-v2/Config.h>
 #include <expo-modules-v2/async/AsyncRuntimeState.h>
+#include <expo-modules-v2/converter/decoders/BufferDecode.h>
 #include <expo-modules-v2/converter/decoders/JniDecode.h>
+#include <expo-modules-v2/converter/encoders/BufferEncode.h>
 #include <expo-modules-v2/converter/encoders/JniEncode.h>
 #include <expo-modules-v2/utils/Throw.h>
 
@@ -128,6 +133,28 @@ namespace expo::modules::v2::jsi {
       return kolibri::Ref<>::adopt(env, encodeToJni(env, rt, result, signature.returns));
     }
 
+    /**
+     * Writes [result] to the shared buffer, or returns false when it has to cross as an object: it
+     * does not fit, or something further up the stack is using the buffer.
+     */
+    bool bufferResult(
+      Runtime& rt,
+      const FunctionSignature& signature,
+      const Value& result
+    ) {
+      const kolibri::binary::BinaryBuffer::Claim claim;
+      if (!claim) [[unlikely]] {
+        return false;
+      }
+      claim.buffer().clear();
+      try {
+        encodeToBuffer(rt, result, signature.returns, claim.buffer());
+        return true;
+      } catch (const kolibri::binary::BufferOverflow&) {
+        return false;
+      }
+    }
+
     /** Converts [result] and reports it, or reports why it could not be converted. */
     void settle(
       JNIEnv* env,
@@ -137,8 +164,12 @@ namespace expo::modules::v2::jsi {
       const Value& result
     ) {
       kolibri::Ref<> converted;
+      bool buffered = false;
       try {
-        converted = convertResult(env, rt, signature, result);
+        buffered = signature.buffersResult && bufferResult(rt, signature, result);
+        if (!buffered) {
+          converted = convertResult(env, rt, signature, result);
+        }
       } catch (const JSError& error) {
         reject(env, callback, describe(rt, error));
         return;
@@ -155,7 +186,12 @@ namespace expo::modules::v2::jsi {
         return;
       }
 
-      kolibri::UnownedRef<JFunctionCallback>(callback)->resolve(env, converted.get());
+      const kolibri::UnownedRef<JFunctionCallback> target(callback);
+      if (buffered) {
+        target->resolveBuffered(env);
+      } else {
+        target->resolve(env, converted.get());
+      }
     }
 
     /**
@@ -348,8 +384,9 @@ namespace expo::modules::v2::jsi {
     const async::AsyncRuntimeState* state = async::AsyncRuntimeState::find(*runtime);
     const jobject asyncContext = state != nullptr ? state->context() : nullptr;
 
+    const auto buffersParams = static_cast<jboolean>(signature->buffersParams);
     auto* self = new JavaScriptFunction(runtime, std::move(function), std::move(signature));
-    return constructor.createRaw(env, reinterpret_cast<jlong>(self), asyncContext);
+    return constructor.createRaw(env, reinterpret_cast<jlong>(self), asyncContext, buffersParams);
   }
 
   JavaScriptFunction::JavaScriptFunction(
@@ -372,6 +409,45 @@ namespace expo::modules::v2::jsi {
     const jobject callback,
     const jboolean settleNow
   ) const {
+    callWith(env, callback, settleNow != JNI_FALSE, [&](Runtime& rt, Value* values) {
+      const std::vector<ExpectedType>& params = signature_->params;
+      for (size_t i = 0; i < params.size(); i++) {
+        const kolibri::Ref<kolibri::JObject> element = args->getElement(env, static_cast<jsize>(i));
+        values[i] = decodeFromJni(env, rt, element.get(), params[i]);
+      }
+    });
+  }
+
+  void JavaScriptFunction::callBuffered(
+    JNIEnv* env,
+    const jint payloadLength,
+    const jobject callback,
+    const jboolean settleNow
+  ) const {
+    callWith(env, callback, settleNow != JNI_FALSE, [&](Runtime& rt, Value* values) {
+      // Claimed only to decode: the function may call straight back into an export, which claims the
+      // buffer for its own arguments.
+      const kolibri::binary::BinaryBuffer::Claim claim;
+      if (!claim) [[unlikely]] {
+        throwRuntimeError({"The binary bridge buffer is already in use while calling a JavaScript function"});
+      }
+      kolibri::binary::Reader reader{
+        .position = claim.buffer().data(),
+        .end = claim.buffer().data() + static_cast<size_t>(payloadLength)
+      };
+      for (const ExpectedType& param: signature_->params) {
+        *values++ = decodeFromBuffer(rt, reader, param);
+      }
+    });
+  }
+
+  template<typename DecodeArgs>
+  void JavaScriptFunction::callWith(
+    JNIEnv* env,
+    const jobject callback,
+    const bool settleNow,
+    DecodeArgs&& decodeArgs
+  ) const {
     Runtime& rt = *runtime_;
     const FunctionSignature& signature = *signature_;
 
@@ -382,13 +458,13 @@ namespace expo::modules::v2::jsi {
         throwRuntimeError({"The JavaScript runtime this function belongs to is gone"});
       }
 
+      // Kotlin has no lambda with more parameters than this.
+      std::array<Value, config::kMaxFunctionArgs> values;
       const size_t count = signature.params.size();
-      std::vector<Value> values;
-      values.reserve(count);
-      for (size_t i = 0; i < count; i++) {
-        const kolibri::Ref<kolibri::JObject> element = args->getElement(env, static_cast<jsize>(i));
-        values.push_back(decodeFromJni(env, rt, element.get(), signature.params[i]));
+      if (count > values.size()) [[unlikely]] {
+        throwRuntimeError({"A JavaScript function was declared with too many parameters"});
       }
+      decodeArgs(rt, values.data());
 
       result = function_->call(rt, static_cast<const Value*>(values.data()), count);
       // A promise is transparent: the call reports what it settles with, as `await` would.
@@ -410,7 +486,7 @@ namespace expo::modules::v2::jsi {
     }
 
     if (then.has_value()) {
-      settlePromise(env, rt, result, *then, callback, signature_, settleNow != JNI_FALSE);
+      settlePromise(env, rt, result, *then, callback, signature_, settleNow);
     } else {
       settle(env, rt, signature, callback, result);
     }
@@ -421,6 +497,10 @@ namespace expo::modules::v2::jsi {
       .method<&JavaScriptFunction::call>(
         "call",
         "(J[Ljava/lang/Object;Lio/github/expo/modules/v2/jsi/JavaScriptFunctionCallback;Z)V"
+      )
+      .method<&JavaScriptFunction::callBuffered>(
+        "callBuffered",
+        "(JILio/github/expo/modules/v2/jsi/JavaScriptFunctionCallback;Z)V"
       )
       .commit();
   }
