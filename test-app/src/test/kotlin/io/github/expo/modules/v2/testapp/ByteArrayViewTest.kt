@@ -64,6 +64,35 @@ class ByteArrayViewTest {
   }
 
   @Test
+  fun `a ByteArray takes empty, wider and offset views`() = withBlobs { runtime ->
+    assertEquals("", runtime.evaluateAsString("expo.modules.Blobs.join(new Uint8Array(0))"))
+    assertEquals("1,0,2,0", runtime.evaluateAsString("expo.modules.Blobs.join(new Int16Array([1, 2]))"))
+    assertEquals(
+      "2,3",
+      runtime.evaluateAsString("expo.modules.Blobs.join(new Uint8Array([1, 2, 3, 4]).subarray(1, 3))"),
+    )
+    assertEquals(
+      "2,3",
+      runtime.evaluateAsString(
+        "expo.modules.Blobs.join(new DataView(new Uint8Array([1, 2, 3, 4]).buffer, 1, 2))",
+      ),
+    )
+  }
+
+  @Test
+  fun `a typed array's own properties do not change the bytes it passes`() = withBlobs { runtime ->
+    assertEquals(
+      "1,2,3",
+      runtime.evaluateAsString(
+        "const a = new Uint8Array([1, 2, 3]);" +
+          "Object.defineProperty(a, 'byteLength', { value: 1 });" +
+          "Object.defineProperty(a, 'byteOffset', { value: 1 });" +
+          "expo.modules.Blobs.join(a)",
+      ),
+    )
+  }
+
+  @Test
   fun `a buffered ByteArray takes a typed array too`() = withBlobs { runtime ->
     assertEquals(
       "5,6",
