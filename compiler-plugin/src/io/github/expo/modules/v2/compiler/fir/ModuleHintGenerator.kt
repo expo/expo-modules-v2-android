@@ -1,21 +1,22 @@
 package io.github.expo.modules.v2.compiler.fir
 
+import beverc.Mirror
+import beverc.Shape
+import beverc.fir.bind
+import beverc.fir.createConstructorsFromShape
+import beverc.fir.createFunctionFromShape
+import beverc.fir.createFunctionsFromShape
+import beverc.fir.createTopLevelClassFromShape
+import beverc.shape
 import io.github.expo.modules.v2.compiler.ExpoTypeIndexKey
 import io.github.expo.modules.v2.compiler.Identifiers
 import io.github.expo.modules.v2.compiler.ModuleHintKey
-import org.jetbrains.kotlin.descriptors.ClassKind
-import org.jetbrains.kotlin.descriptors.Modality
-import org.jetbrains.kotlin.descriptors.Visibilities
 import org.jetbrains.kotlin.fir.FirSession
 import org.jetbrains.kotlin.fir.declarations.FirDeclarationOrigin
 import org.jetbrains.kotlin.fir.extensions.ExperimentalTopLevelDeclarationsGenerationApi
 import org.jetbrains.kotlin.fir.extensions.FirDeclarationGenerationExtension
 import org.jetbrains.kotlin.fir.extensions.MemberGenerationContext
 import org.jetbrains.kotlin.fir.extensions.predicateBasedProvider
-import org.jetbrains.kotlin.fir.plugin.createConeType
-import org.jetbrains.kotlin.fir.plugin.createConstructor
-import org.jetbrains.kotlin.fir.plugin.createMemberFunction
-import org.jetbrains.kotlin.fir.plugin.createTopLevelClass
 import org.jetbrains.kotlin.fir.symbols.impl.FirClassLikeSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirClassSymbol
 import org.jetbrains.kotlin.fir.symbols.impl.FirConstructorSymbol
@@ -50,7 +51,7 @@ import org.jetbrains.kotlin.name.SpecialNames
  * }
  * ```
  *
- * The members are generated here rather than in IR, so they are in the declarations' Kotlin metadata
+ * The declarations come from the shapes at the bottom of this file. The members are generated here rather than in IR, so they are in the declarations' Kotlin metadata
  * and a compilation that loads them from its classpath sees them. Each package's lookup sits in that
  * package so the JVM lets it name the package's private classes; see `ExpoTypeIndexIrTransformer`.
  */
@@ -114,11 +115,8 @@ class ModuleHintGenerator(
   override fun getTopLevelClassIds(): Set<ClassId> = hints.keys + setOfNotNull(typeIndex) + packageIndexes
 
   override fun generateTopLevelClassLikeDeclaration(classId: ClassId): FirClassLikeSymbol<*>? = when (classId) {
-    typeIndex, in packageIndexes -> createTopLevelClass(classId, ExpoTypeIndexKey, ClassKind.OBJECT) {
-      superType(Identifiers.Classes.ExpoTypeIndex.createConeType(session))
-    }.symbol
-
-    in hints -> createTopLevelClass(classId, ModuleHintKey, ClassKind.INTERFACE).symbol
+    typeIndex, in packageIndexes -> createTopLevelClassFromShape(classId, typeIndexShape.bind(), ExpoTypeIndexKey).symbol
+    in hints -> hints[classId]?.let { createTopLevelClassFromShape(classId, hintShapeOf(it), ModuleHintKey).symbol }
     else -> null
   }
 
@@ -128,11 +126,7 @@ class ModuleHintGenerator(
       return emptyList()
     }
     // The backend writes the body.
-    return listOf(
-      createConstructor(owner, ExpoTypeIndexKey, isPrimary = true) {
-        visibility = Visibilities.Private
-      }.symbol,
-    )
+    return createConstructorsFromShape(owner, typeIndexShape.bind(), ExpoTypeIndexKey).map { it.symbol }
   }
 
   override fun getCallableNamesForClass(
@@ -149,62 +143,61 @@ class ModuleHintGenerator(
     context: MemberGenerationContext?,
   ): List<FirNamedFunctionSymbol> {
     val owner = context?.owner ?: return emptyList()
-    val unit = session.builtinTypes.unitType.coneType
+    val name = callableId.callableName
 
     if (owner.isTypeIndex()) {
-      if (callableId.callableName != Identifiers.Names.FIND) {
-        return emptyList()
-      }
-      val function = createMemberFunction(
-        owner,
-        ExpoTypeIndexKey,
-        Identifiers.Names.FIND,
-        returnType = session.builtinTypes.nullableAnyType.coneType,
-      ) {
-        status { isOverride = true }
-        valueParameter(Name.identifier(Identifiers.Literals.CLASS_NAME_PARAMETER), session.builtinTypes.stringType.coneType)
-      }
-      return listOf(function.symbol)
+      return createFunctionsFromShape(owner, typeIndexShape.bind(), name, ExpoTypeIndexKey).map { it.symbol }
     }
 
     if (!owner.isHint()) {
       return emptyList()
     }
-    if (callableId.callableName == packageMember) {
-      val function = createMemberFunction(
-        owner = owner,
-        key = ModuleHintKey,
-        name = packageMember,
-        returnType = unit,
-      ) {
-        modality = Modality.ABSTRACT
-      }
-      return listOf(function.symbol)
+    val module = hints[owner.classId] ?: return emptyList()
+    val shape = hintShapeOf(module)
+    return when (name) {
+      // One shape function under the name that carries the package's.
+      packageMember -> listOf(createFunctionFromShape(owner, shape, PACKAGE_MEMBER, ModuleHintKey, name = name).symbol)
+      Identifiers.Hints.MEMBER -> createFunctionsFromShape(owner, shape, name, ModuleHintKey).map { it.symbol }
+      else -> emptyList()
     }
-    if (callableId.callableName != Identifiers.Hints.MEMBER) {
-      return emptyList()
-    }
-    val module = hints[owner.classId]
-      ?: return emptyList()
-
-    val function = createMemberFunction(
-      owner,
-      ModuleHintKey,
-      Identifiers.Hints.MEMBER,
-      returnType = module.constructType(
-        emptyArray(),
-        isMarkedNullable = false
-      ),
-    ) {
-      modality = Modality.ABSTRACT
-    }
-
-    return listOf(function.symbol)
   }
+
+  /** The hint's shape, its `module()` returning [module]. */
+  private fun hintShapeOf(module: FirRegularClassSymbol) =
+    hintShape.bind(module.constructType(emptyArray(), isMarkedNullable = false))
 
   private fun FirClassSymbol<*>.isHint(): Boolean =
     (origin as? FirDeclarationOrigin.Plugin)?.key == ModuleHintKey
 
   private fun FirClassSymbol<*>.isTypeIndex(): Boolean =
     (origin as? FirDeclarationOrigin.Plugin)?.key == ExpoTypeIndexKey
+
+  private companion object {
+    val hintShape = shape(ModuleHintShape::class)
+    val typeIndexShape = shape(TypeIndexShape::class)
+
+    /** The shape's stand-in for the member named after the package. */
+    const val PACKAGE_MEMBER = "packageMember"
+  }
+}
+
+/** A module hint, with nothing of its own: [module]'s return type names the module. */
+@Shape
+interface ModuleHintShape<M> {
+  fun module(): M
+
+  /** Declared under `package_<encoded package name>`, only with a package name. */
+  fun packageMember()
+}
+
+/** The compilation's index, and the lookup of each package. */
+@Shape
+object TypeIndexShape : ExpoTypeIndexMirror() {
+  // The body is the shape's alone: the backend writes the generated one.
+  override fun find(className: String): Any? = null
+}
+
+@Mirror("io.github.expo.modules.v2.ExpoTypeIndex")
+abstract class ExpoTypeIndexMirror {
+  abstract fun find(className: String): Any?
 }

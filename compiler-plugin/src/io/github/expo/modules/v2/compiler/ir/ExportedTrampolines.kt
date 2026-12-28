@@ -15,10 +15,9 @@ import org.jetbrains.kotlin.ir.declarations.IrClass
 internal class ExportedTrampolines(
   context: IrPluginContext,
   private val symbols: SymbolFinder,
-  poet: TypeDescriptorPoet,
   descriptors: DescriptorFields,
 ) {
-  private val trampolines = TrampolinePoet(context, symbols, poet, descriptors)
+  private val trampolines = TrampolinePoet(context, symbols, descriptors)
 
   fun generate(exportedClass: IrClass, exported: List<Exported>) {
     exported

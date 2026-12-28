@@ -1,5 +1,8 @@
 package io.github.expo.modules.v2.compiler.ir
 
+import beverc.ir.typeRef
+import beverc.javaClass
+import beverc.template
 import io.github.expo.modules.v2.compiler.Identifiers
 import io.github.expo.modules.v2.compiler.JSModuleKey
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
@@ -34,14 +37,13 @@ internal class ExpoSharedObjectIrTransformer(
   private val symbols: SymbolFinder,
   private val poet: TypeDescriptorPoet,
 ) : IrVisitorVoid() {
-  private val irBuiltIns = context.irBuiltIns
   private val policy = TransportPolicy(context, symbols)
   private val members = ExportedMembers(policy)
   private val constructors = SharedClassExports(policy)
   private val descriptors = DescriptorFields(context, symbols, poet, JSModuleKey, isStatic = true)
-  private val trampolines = ExportedTrampolines(context, symbols, poet, descriptors)
-  private val events = EventBinder(symbols, poet, descriptors)
-  private val definition = ModuleDefinitionPoet(context, symbols, poet, descriptors)
+  private val trampolines = ExportedTrampolines(context, symbols, descriptors)
+  private val events = EventBinder(context, symbols, descriptors)
+  private val definition = ModuleDefinitionPoet(context, descriptors)
 
   override fun visitElement(element: IrElement) {
     element.acceptChildrenVoid(this)
@@ -68,13 +70,15 @@ internal class ExpoSharedObjectIrTransformer(
         "@ExpoSharedObject ${declaration.kotlinFqName} has no generated definition - the frontend " +
           "should have rejected its shape"
       )
+    val sharedType = typeRef(declaration.defaultType)
+    val reportsMemoryPressure = reportsMemoryPressure(declaration)
     context.fillDefinitionConstructor(
       definitionObject,
       symbols.constructors.sharedObjectDefinition,
       arguments = listOf(
-        poet.javaClass(declaration.defaultType),
-        poet.string(jsName),
-        poet.boolean(reportsMemoryPressure(declaration)),
+        template { -> sharedType.javaClass() },
+        template { -> jsName },
+        template { -> reportsMemoryPressure },
       ),
     )
     definition.fill(

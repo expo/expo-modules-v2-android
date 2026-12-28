@@ -36,28 +36,9 @@ class SymbolFinder(private val context: IrPluginContext) {
       ?: error("${owner.kotlinFqName} has no generated $name - was it compiled with the Expo Modules v2 plugin?")
 
   inner class Classes internal constructor() {
-    /** `interface RecordCodec<T : Record>` */
-    val recordCodec: IrClassSymbol by lazy { clazz(Identifiers.Classes.RecordCodec) }
-
-    /** `class RecordSchema(name, bufferSafe, vararg fields)` */
-    val recordSchema: IrClassSymbol by lazy { clazz(Identifiers.Classes.RecordSchema) }
-
-    /** `data class RecordField(name, type, isOptional)` */
-    val recordField: IrClassSymbol by lazy { clazz(Identifiers.Classes.RecordField) }
-
-
-    /** `class UnionSchema(name, bufferSafe, vararg variants)` */
-    val unionSchema: IrClassSymbol by lazy { clazz(Identifiers.Classes.UnionSchema) }
-
-    /** `class UnionVariant(name, tag, type)` */
-    val unionVariant: IrClassSymbol by lazy { clazz(Identifiers.Classes.UnionVariant) }
-
 
     /** `class UnionValue(index, payload)` - the JNI slot a union crosses in. */
     val unionValue: IrClassSymbol by lazy { clazz(Identifiers.Classes.UnionValue) }
-
-    /** `interface RecordReader` */
-    val recordReader: IrClassSymbol by lazy { clazz(Identifiers.Classes.RecordReader) }
 
     /** `interface RecordWriter` */
     val recordWriter: IrClassSymbol by lazy { clazz(Identifiers.Classes.RecordWriter) }
@@ -93,18 +74,11 @@ class SymbolFinder(private val context: IrPluginContext) {
     /** `object CommonDescriptors` */
     val commonDescriptors: IrClassSymbol by lazy { clazz(Identifiers.Classes.CommonDescriptors) }
 
-    /** `abstract class Module` */
-    val module: IrClassSymbol by lazy { clazz(Identifiers.Classes.Module) }
-
-    /** `class ModuleBuilder` */
-    val moduleBuilder: IrClassSymbol by lazy { clazz(Identifiers.Classes.ModuleBuilder) }
-
     /** `class ExpoPackage(modules: List<ModuleDefinition<*>>)` */
     val expoPackage: IrClassSymbol by lazy { clazz(Identifiers.Classes.ExpoPackage) }
 
     /** `class Pair<out A, out B>(first: A, second: B)` */
     val pair: IrClassSymbol by lazy { clazz(Identifiers.Classes.Pair) }
-
 
     /** `abstract class SharedObject` */
     val sharedObject: IrClassSymbol by lazy { clazz(Identifiers.Classes.SharedObject) }
@@ -120,9 +94,6 @@ class SymbolFinder(private val context: IrPluginContext) {
 
     /** `class JavaScriptFunction` - the JNI slot a lambda parameter crosses in. */
     val javaScriptFunction: IrClassSymbol by lazy { clazz(Identifiers.Classes.JavaScriptFunction) }
-
-    /** `class Event<T>` - what `event<T>(...)` returns. */
-    val event: IrClassSymbol by lazy { clazz(Identifiers.Classes.Event) }
 
     /** `object EventSupport` */
     val eventSupport: IrClassSymbol by lazy { clazz(Identifiers.Classes.EventSupport) }
@@ -144,15 +115,11 @@ class SymbolFinder(private val context: IrPluginContext) {
     /** `object Bridge` */
     val bridge: IrClassSymbol by lazy { clazz(Identifiers.Classes.Bridge) }
 
-    /** `class Promise<T>` */
-    val promise: IrClassSymbol by lazy { clazz(Identifiers.Classes.Promise) }
-
     /** `class PromiseHandle` */
     val promiseHandle: IrClassSymbol by lazy { clazz(Identifiers.Classes.PromiseHandle) }
 
     /** `abstract class GeneratedViewPropsDecoder<P>(propsClass, vararg props)` */
     val generatedViewPropsDecoder: IrClassSymbol by lazy { clazz(Identifiers.Classes.GeneratedViewPropsDecoder) }
-
 
     /** `class ViewPropSpec(name, type)` */
     val viewPropSpec: IrClassSymbol by lazy { clazz(Identifiers.Classes.ViewPropSpec) }
@@ -189,17 +156,6 @@ class SymbolFinder(private val context: IrPluginContext) {
   }
 
   inner class Constructors internal constructor() {
-    /** `RecordSchema(name, bufferSafe, vararg fields)` */
-    val recordSchema: IrConstructorSymbol by lazy { classes.recordSchema.constructors.single() }
-
-    /** `RecordField(name, type, isOptional)` */
-    val recordField: IrConstructorSymbol by lazy { classes.recordField.constructors.single() }
-
-    /** `UnionSchema(name, bufferSafe, vararg variants)` */
-    val unionSchema: IrConstructorSymbol by lazy { classes.unionSchema.constructors.single() }
-
-    /** `UnionVariant(name, tag, type)` */
-    val unionVariant: IrConstructorSymbol by lazy { classes.unionVariant.constructors.single() }
 
     /** `TypeDescriptor.Simple(javaClass, isNullable)`: the registry picks the converter. */
     val simpleDescriptor: IrConstructorSymbol by lazy {
@@ -259,9 +215,6 @@ class SymbolFinder(private val context: IrPluginContext) {
       descriptor(Identifiers.Classes.TypeDescriptorFunction)
     }
 
-    /** `AnyType(descriptor, useBuffer)` */
-    val anyType: IrConstructorSymbol by lazy { classes.anyType.constructors.single() }
-
     /**
      * `ExpoPackage(modules)`: the primary constructor, so a secondary one added later for binary
      * compatibility does not make this ambiguous.
@@ -292,9 +245,6 @@ class SymbolFinder(private val context: IrPluginContext) {
       classes.sharedObjectDefinition.constructors.single()
     }
 
-    /** `ViewPropSpec(name, type)` */
-    val viewPropSpec: IrConstructorSymbol by lazy { classes.viewPropSpec.constructors.single() }
-
     /** `Pair(first, second)` */
     val pair: IrConstructorSymbol by lazy { classes.pair.constructors.single() }
 
@@ -316,23 +266,10 @@ class SymbolFinder(private val context: IrPluginContext) {
         context.referenceFunctions(Identifiers.Callables.leafConverter(name)).singleOrNull()
       }
 
-
     /** `noSuchVariant(union, index): Nothing` */
     val noSuchVariant: IrSimpleFunctionSymbol by lazy {
       context.referenceFunctions(Identifiers.Callables.noSuchVariant).single()
     }
-
-    /** `RecordReader.readIsPresent(): Boolean` */
-    val readIsPresent: IrSimpleFunctionSymbol by lazy {
-      reader(Identifiers.Names.READ_IS_PRESENT.identifier)
-    }
-
-    /** `RecordReader.read<T>(type): T` */
-    val read: IrSimpleFunctionSymbol by lazy { reader("read") }
-
-    /** One of `RecordReader`'s typed readers: `readInt()`, `readDoubleOrNull()`, … */
-    fun reader(name: String): IrSimpleFunctionSymbol =
-      classes.recordReader.functions.single { it.owner.name.asString() == name }
 
     /**
      * `RecordWriter.write(value: Int)` / `write(value: Int?)` - the overload for [primitiveClass]
@@ -346,36 +283,6 @@ class SymbolFinder(private val context: IrPluginContext) {
           parameters[0].type.classOrNull == primitiveClass &&
           parameters[0].type.isMarkedNullable() == isNullable
       }
-
-    /** `RecordWriter.write(value: Any?, schema: TypeDescriptor)` */
-    val writeWithDescriptor: IrSimpleFunctionSymbol by lazy {
-      classes.recordWriter.functions.single { function ->
-        val parameters = function.owner.parameters.filter { it.kind == IrParameterKind.Regular }
-        function.owner.name == Identifiers.Names.WRITE && parameters.size == 2
-      }
-    }
-
-
-
-    /** `ModuleBuilder.function(jsName, vararg argTypes, returns, methodName, isAsync)` */
-    val builderFunction: IrSimpleFunctionSymbol by lazy {
-      classes.moduleBuilder.functions.single { it.owner.name == Identifiers.Names.FUNCTION }
-    }
-
-    /** `ModuleBuilder.property(jsName, type, mutable, propertyName, setterType)` */
-    val builderProperty: IrSimpleFunctionSymbol by lazy {
-      classes.moduleBuilder.functions.single { it.owner.name == Identifiers.Names.PROPERTY }
-    }
-
-    /** `ModuleBuilder.sharedClass(jsName, sharedClass, vararg argTypes)` */
-    val builderSharedClass: IrSimpleFunctionSymbol by lazy {
-      classes.moduleBuilder.functions.single { it.owner.name == Identifiers.Names.SHARED_CLASS }
-    }
-
-    /** `ModuleBuilder.event(jsName, type)` */
-    val builderEvent: IrSimpleFunctionSymbol by lazy {
-      classes.moduleBuilder.functions.single { it.owner.name == Identifiers.Names.EVENT }
-    }
 
     /** `EventSupport.bind(event, jsName, descriptor, useBuffer): Event<T>` */
     val bindEvent: IrSimpleFunctionSymbol by lazy {
@@ -416,7 +323,6 @@ class SymbolFinder(private val context: IrPluginContext) {
       classes.bridge.functions.single { it.owner.name == Identifiers.Names.TO_JNI }
     }
 
-
     /** `kotlin.collections.listOf(vararg elements: T)` */
     val listOf: IrSimpleFunctionSymbol by lazy {
       context.referenceFunctions(Identifiers.Callables.listOf).single { candidate ->
@@ -425,15 +331,9 @@ class SymbolFinder(private val context: IrPluginContext) {
       }
     }
 
-
     /** One of `ViewPropsInput`'s members, such as `nextTouched` or the reader `double`. */
     fun viewPropsInput(name: Name): IrSimpleFunctionSymbol =
       classes.viewPropsInput.functions.single { it.owner.name == name }
-
-    /** `PropsMask.set(index)` */
-    val propsMaskSet: IrSimpleFunctionSymbol by lazy {
-      classes.propsMask.functions.single { it.owner.name == Identifiers.Names.SET }
-    }
 
     /** `Cloneable.clone(): Any` */
     val clone: IrSimpleFunctionSymbol by lazy {

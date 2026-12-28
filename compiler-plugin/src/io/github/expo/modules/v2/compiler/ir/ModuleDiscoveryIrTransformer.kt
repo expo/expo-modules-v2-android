@@ -1,7 +1,21 @@
 package io.github.expo.modules.v2.compiler.ir
 
+import beverc.Dynamic
+import beverc.call
+import beverc.get
+import beverc.ir.IrTemplates
+import beverc.ir.constructorRef
+import beverc.ir.exprListRef
+import beverc.ir.exprRef
+import beverc.ir.functionRef
+import beverc.ir.typeRef
+import beverc.model.FunctionTemplate
+import beverc.spread
+import beverc.template
+import beverc.typeArgs
 import io.github.expo.modules.v2.compiler.Identifiers
 import io.github.expo.modules.v2.compiler.ModuleDiscoveryOrigin
+import org.jetbrains.kotlin.backend.common.IrElementTransformerVoidWithContext
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
 import org.jetbrains.kotlin.cli.common.messages.CompilerMessageSeverity
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
@@ -12,12 +26,12 @@ import org.jetbrains.kotlin.ir.declarations.IrParameterKind
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
 import org.jetbrains.kotlin.ir.expressions.IrCall
 import org.jetbrains.kotlin.ir.expressions.IrExpression
+import org.jetbrains.kotlin.ir.expressions.IrStatementOrigin
 import org.jetbrains.kotlin.ir.symbols.IrClassSymbol
 import org.jetbrains.kotlin.ir.symbols.IrSimpleFunctionSymbol
 import org.jetbrains.kotlin.ir.types.IrType
 import org.jetbrains.kotlin.ir.types.classOrNull
 import org.jetbrains.kotlin.ir.types.starProjectedType
-import org.jetbrains.kotlin.ir.types.typeWith
 import org.jetbrains.kotlin.ir.util.defaultType
 import org.jetbrains.kotlin.ir.util.functions
 import org.jetbrains.kotlin.ir.util.getPackageFragment
@@ -26,12 +40,10 @@ import org.jetbrains.kotlin.ir.util.isObject
 import org.jetbrains.kotlin.ir.util.isSubclassOf
 import org.jetbrains.kotlin.ir.util.kotlinFqName
 import org.jetbrains.kotlin.ir.util.parentClassOrNull
-import org.jetbrains.kotlin.ir.visitors.IrElementTransformerVoid
 import org.jetbrains.kotlin.ir.visitors.IrVisitorVoid
 import org.jetbrains.kotlin.ir.visitors.acceptChildrenVoid
 import org.jetbrains.kotlin.name.CallableId
 import java.io.File
-import org.jetbrains.kotlin.name.Name
 
 /**
  * Replaces every `discoveredExpoPackages()` call with the definitions of the modules the hints on the
@@ -48,13 +60,11 @@ import org.jetbrains.kotlin.name.Name
 internal class ModuleDiscoveryIrTransformer(
   private val context: IrPluginContext,
   private val symbols: SymbolFinder,
-  private val poet: TypeDescriptorPoet,
   private val scanner: ModuleHintScanner,
   private val moduleFragment: IrModuleFragment,
   private val ownPackage: String?,
   private val messages: MessageCollector,
-) : IrElementTransformerVoid() {
-  private val irBuiltIns = context.irBuiltIns
+) : IrElementTransformerVoidWithContext() {
 
   private enum class Kind {
     /** An `@ExpoModule` class, named by its hint. */
@@ -105,9 +115,6 @@ internal class ModuleDiscoveryIrTransformer(
   /** `ModuleDefinition<*>` */
   private val definitionType: IrType by lazy { symbols.classes.moduleDefinition.starProjectedType }
 
-  /** `List<ModuleDefinition<*>>` */
-  private val definitionListType: IrType by lazy { irBuiltIns.listClass.typeWith(definitionType) }
-
   override fun visitCall(expression: IrCall): IrExpression {
     val call = super.visitCall(expression)
     val function = expression.symbol.owner
@@ -128,48 +135,26 @@ internal class ModuleDiscoveryIrTransformer(
       parentClassOrNull == null &&
       getPackageFragment().packageFqName == callable.packageName
 
-  private fun moduleList(modules: List<IrClassSymbol>): IrExpression {
-    val elements = modules.map { definitionOf(it.owner) }
-
-    return IrSyntheticCallImpl(
-      type = definitionListType,
-      symbol = listOf,
-      typeArgumentsCount = 1,
-      origin = ModuleDiscoveryOrigin,
-    ).apply {
-      typeArguments[0] = definitionType
-      arguments[0] = IrSyntheticVarargImpl(
-        type = irBuiltIns.arrayClass.typeWith(definitionType),
-        varargElementType = definitionType,
-        elements = elements,
-      )
-    }
-  }
+  /** `listOf<ModuleDefinition<*>>(First.ModuleDefinition$ExpoModulesV2, ...)` */
+  private fun moduleList(modules: List<IrClassSymbol>): IrExpression =
+    listOf(definitionType, modules.map { definitionOf(it.owner) })
 
   /**
    * `CombinedExpoTypeIndex(listOf(types_a, types_b, ...))`: each compilation's own index, which looks a
    * class up only when asked. Building it loads those objects alone, none of the classes they name.
    */
   private fun combinedTypeIndex(indexes: List<IrClassSymbol>): IrExpression {
-    val indexType = symbols.classes.expoTypeIndex.owner.defaultType
-    val list = IrSyntheticCallImpl(
-      type = irBuiltIns.listClass.typeWith(indexType),
-      symbol = listOf,
-      typeArgumentsCount = 1,
-      origin = ModuleDiscoveryOrigin,
-    ).apply {
-      typeArguments[0] = indexType
-      arguments[0] = IrSyntheticVarargImpl(
-        type = irBuiltIns.arrayClass.typeWith(indexType),
-        varargElementType = indexType,
-        elements = indexes.map { objectValue(it) },
-      )
-    }
-    return newInstance(
-      symbols.constructors.combinedExpoTypeIndex,
-      listOf(list),
-      symbols.classes.combinedExpoTypeIndex.owner.defaultType,
-    )
+    val list = exprRef(listOf(symbols.classes.expoTypeIndex.owner.defaultType, indexes.map(::objectValue)))
+    val newIndex = constructorRef(symbols.constructors.combinedExpoTypeIndex.owner)
+    return expression(template { -> newIndex.call<Dynamic>(list.get<Dynamic>()) })
+  }
+
+  /** `listOf<E>(elements...)`, with the origin the dumps look for. */
+  private fun listOf(elementType: IrType, elements: List<IrExpression>): IrExpression {
+    val listOf = functionRef(listOf.owner)
+    val element = typeRef(elementType)
+    val all = exprListRef(elements)
+    return expression(template { -> listOf.call<Dynamic>(typeArgs(element), *all.spread<Any?>()) }, ModuleDiscoveryOrigin)
   }
 
   /** `P.viewPropsDecoder$ExpoModulesV2` for `viewPropsDecoderFor<P>()`; the frontend made sure `P` is a `@ViewProps` class. */
@@ -200,43 +185,29 @@ internal class ModuleDiscoveryIrTransformer(
   private fun definitionOf(module: IrClass): IrExpression =
     objectValue(symbols.definitionObject(module, Identifiers.Names.MODULE_DEFINITION_OBJECT))
 
+  /** `mapOf<String, ExpoPackage>(Pair("expo-font", ExpoPackage(listOf(...))), ...)` */
   private fun packageMap(): IrExpression {
-    val keyType = irBuiltIns.stringType
-    val valueType = symbols.classes.expoPackage.owner.defaultType
-    // Pair<String, ExpoPackage>
-    val pairType = symbols.classes.pair.typeWith(keyType, valueType)
-    val pairs = packages.map { found ->
-      IrSyntheticConstructorCallImpl(
-        type = pairType,
-        symbol = symbols.constructors.pair,
-        typeArgumentsCount = 2,
-      ).apply {
-        typeArguments[0] = keyType
-        typeArguments[1] = valueType
-        arguments[0] = poet.string(found.name)
-        arguments[1] = IrSyntheticConstructorCallImpl(
-          type = valueType,
-          symbol = symbols.constructors.expoPackage,
-        ).apply {
-          arguments[0] = moduleList(found.modules)
-        }
-      }
-    }
+    val newPair = constructorRef(symbols.constructors.pair.owner)
+    val newPackage = constructorRef(symbols.constructors.expoPackage.owner)
+    val pairs = exprListRef(
+      packages.map { found ->
+        val name = found.name
+        val modules = exprRef(moduleList(found.modules))
+        expression(template { -> newPair.call<Dynamic>(name, newPackage.call<Dynamic>(modules.get<Dynamic>())) })
+      },
+    )
+    val mapOf = functionRef(mapOf.owner)
+    val key = typeRef(context.irBuiltIns.stringType)
+    val value = typeRef(symbols.classes.expoPackage.owner.defaultType)
+    return expression(
+      template { -> mapOf.call<Dynamic>(typeArgs(key, value), *pairs.spread<Any?>()) },
+      ModuleDiscoveryOrigin,
+    )
+  }
 
-    return IrSyntheticCallImpl(
-      type = irBuiltIns.mapClass.typeWith(keyType, valueType),
-      symbol = mapOf,
-      typeArgumentsCount = 2,
-      origin = ModuleDiscoveryOrigin,
-    ).apply {
-      typeArguments[0] = keyType
-      typeArguments[1] = valueType
-      arguments[0] = IrSyntheticVarargImpl(
-        type = irBuiltIns.arrayClass.typeWith(pairType),
-        varargElementType = pairType,
-        elements = pairs,
-      )
-    }
+  private fun expression(template: FunctionTemplate, origin: IrStatementOrigin? = null): IrExpression {
+    val scope = currentDeclarationParent ?: error("A discovery call outside any declaration")
+    return IrTemplates.expression(template, scope, context, origin)
   }
 
   /**

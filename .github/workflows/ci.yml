@@ -43,6 +43,9 @@ jobs:
     steps:
       - name: Check out code
         uses: actions/checkout@v4
+        with:
+          # beverc is a submodule, and settings.gradle.kts includes its build.
+          submodules: true
 
       - name: Set up JDK 17
         uses: actions/setup-java@v4
@@ -89,6 +92,8 @@ jobs:
       - name: Check out code
         uses: actions/checkout@v4
         with:
+          # beverc is a submodule, and settings.gradle.kts includes its build.
+          submodules: true
           path: expo-modules-v2-android
 
       # Next to this checkout, under the name settings.gradle.kts looks for by default.

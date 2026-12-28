@@ -1,0 +1,3 @@
+[submodule "beverc"]
+	path = beverc
+	url = https://github.com/expo/beverc.git

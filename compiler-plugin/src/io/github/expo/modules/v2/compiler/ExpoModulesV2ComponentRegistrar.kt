@@ -2,7 +2,10 @@ package io.github.expo.modules.v2.compiler
 
 import io.github.expo.modules.v2.compiler.fir.ExpoModulesV2FirRegistrar
 import io.github.expo.modules.v2.compiler.ir.ExpoModulesV2IrGenerationExtension
+import io.github.expo.modules.v2.compiler.ir.IrServicesProvider
 import io.github.expo.modules.v2.compiler.ir.ModuleHintScanner
+import io.github.expo.modules.v2.compiler.records.RecordCodecs
+import io.github.expo.modules.v2.compiler.unions.UnionCodecs
 import org.jetbrains.kotlin.backend.common.extensions.IrGenerationExtension
 import org.jetbrains.kotlin.cli.common.messages.MessageCollector
 import org.jetbrains.kotlin.cli.jvm.config.jvmClasspathRoots
@@ -18,8 +21,16 @@ class ExpoModulesV2ComponentRegistrar : ExpoCompilerPluginRegistrar() {
     val packageName = configuration.get(ExpoModulesV2ConfigurationKeys.PACKAGE_NAME)
     FirExtensionRegistrarAdapter.registerExtension(ExpoModulesV2FirRegistrar(packageName))
 
+    val services = IrServicesProvider()
     val hints = ModuleHintScanner { configuration.jvmClasspathRoots }
     val messages = configuration.get(CommonConfigurationKeys.MESSAGE_COLLECTOR_KEY, MessageCollector.NONE)
-    IrGenerationExtension.registerExtension(ExpoModulesV2IrGenerationExtension(hints, packageName, messages))
+    IrGenerationExtension.registerExtension(
+      ExpoModulesV2IrGenerationExtension(services, hints, packageName, messages)
+    )
+
+    // Features written with beverc. Their IR runs after the extension above, which only refers to
+    // what they declare in FIR (the type index reads a record's codec), never to their bodies.
+    RecordCodecs(services).plugin.registerExtensions(this)
+    UnionCodecs(services).plugin.registerExtensions(this)
   }
 }

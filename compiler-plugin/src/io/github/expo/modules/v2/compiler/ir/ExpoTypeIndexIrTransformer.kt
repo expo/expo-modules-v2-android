@@ -1,5 +1,13 @@
 package io.github.expo.modules.v2.compiler.ir
 
+import beverc.Dynamic
+import beverc.callMember
+import beverc.get
+import beverc.ir.IrTemplates
+import beverc.ir.exprRef
+import beverc.ir.functionRef
+import beverc.model.FunctionTemplate
+import beverc.template
 import io.github.expo.modules.v2.compiler.ExpoTypeIndexKey
 import io.github.expo.modules.v2.compiler.Identifiers
 import org.jetbrains.kotlin.backend.common.extensions.IrPluginContext
@@ -7,15 +15,12 @@ import org.jetbrains.kotlin.ir.declarations.IrClass
 import org.jetbrains.kotlin.ir.declarations.IrDeclarationOrigin
 import org.jetbrains.kotlin.ir.declarations.IrFile
 import org.jetbrains.kotlin.ir.declarations.IrModuleFragment
-import org.jetbrains.kotlin.ir.declarations.IrParameterKind
 import org.jetbrains.kotlin.ir.declarations.IrSimpleFunction
-import org.jetbrains.kotlin.ir.declarations.IrValueParameter
 import org.jetbrains.kotlin.ir.expressions.IrExpression
 import org.jetbrains.kotlin.ir.util.classId
 import org.jetbrains.kotlin.ir.util.hasAnnotation
 import org.jetbrains.kotlin.ir.util.kotlinFqName
 import org.jetbrains.kotlin.ir.util.packageFqName
-import org.jetbrains.kotlin.name.Name
 
 /**
  * Fills a compilation's index of its shared object, record, union and view props classes, and the lookup of each
@@ -48,7 +53,6 @@ import org.jetbrains.kotlin.name.Name
 internal class ExpoTypeIndexIrTransformer(
   private val context: IrPluginContext,
   private val symbols: SymbolFinder,
-  private val poet: TypeDescriptorPoet,
 ) {
   private val irBuiltIns = context.irBuiltIns
 
@@ -66,37 +70,28 @@ internal class ExpoTypeIndexIrTransformer(
 
     context.fillDefinitionConstructor(index, symbols.constructors.expoTypeIndex, arguments = emptyList())
     val find = index.definitionFunction(Identifiers.Names.FIND)
-    val className = find.parameters.single { it.kind == IrParameterKind.Regular }
-    context.fillReturning(
-      find,
-      firstFound(find, packageIndexes.map { packageIndex -> findIn(packageIndex, className) }),
-    )
-
+    find.fillBody(firstFound(find, packageIndexes), context)
   }
 
-  /** `override fun find(className: String): Any? = when (className) { ... else -> null }` */
+  /**
+   * `override fun find(className: String): Any? = when (className) { ... else -> null }`, a switch on
+   * the hash on the JVM.
+   */
   private fun fillPackageIndex(packageIndex: IrClass, classes: List<IrClass>) {
     context.fillDefinitionConstructor(packageIndex, symbols.constructors.expoTypeIndex, arguments = emptyList())
     val find = packageIndex.definitionFunction(Identifiers.Names.FIND)
-    val className = find.parameters.single { it.kind == IrParameterKind.Regular }
 
-    val lookup = IrSyntheticWhenImpl(irBuiltIns.anyNType).apply {
-      for (klass in classes) {
-        val description = descriptionOf(klass) ?: continue
-        branches += IrSyntheticBranchImpl(
-          condition = IrSyntheticCallImpl(irBuiltIns.booleanType, irBuiltIns.eqeqSymbol).apply {
-            arguments[0] = className.get()
-            arguments[1] = poet.string(binaryNameOf(klass))
-          },
-          result = description,
-        )
-      }
-      branches += IrSyntheticElseBranchImpl(
-        condition = IrSyntheticConstImpl.boolean(irBuiltIns.booleanType, true),
-        result = IrSyntheticConstImpl.constNull(irBuiltIns.anyNType),
-      )
-    }
-    context.fillReturning(find, lookup)
+    val lookup = context.flatWhen(
+      irBuiltIns.anyNType,
+      classes.mapNotNull { klass ->
+        val description = descriptionOf(klass) ?: return@mapNotNull null
+        val name = binaryNameOf(klass)
+        IrTemplates.expression(template { className: String -> className == name }, find, context) to description
+      },
+      otherwise = IrSyntheticConstImpl.constNull(irBuiltIns.anyNType),
+    )
+    val found = exprRef(lookup)
+    find.fillBody(template { -> found.get<Any?>() }, context)
   }
 
   /** The annotated classes declared in [file], nested ones included. Local classes cannot be named from outside. */
@@ -131,45 +126,20 @@ internal class ExpoTypeIndexIrTransformer(
     else -> null
   }
 
-  /** `lookups[0] ?: lookups[1] ?: ... ?: null` */
-  private fun firstFound(owner: IrSimpleFunction, lookups: List<IrExpression>): IrExpression {
-    if (lookups.isEmpty()) {
-      return IrSyntheticConstImpl.constNull(irBuiltIns.anyNType)
+  /** `a.types$...find(className) ?: b.types$...find(className) ?: ...`, or `null` with no package index. */
+  private fun firstFound(find: IrSimpleFunction, packageIndexes: List<IrClass>): FunctionTemplate {
+    val lookups = packageIndexes.map { packageIndex ->
+      val index = exprRef(objectValue(packageIndex.symbol))
+      val findIn = functionRef(packageIndex.definitionFunction(Identifiers.Names.FIND))
+      template { className: String -> index.get<Dynamic>().callMember<Any?>(findIn, className) }
     }
-    val first = lookups.first()
-    if (lookups.size == 1) {
-      return first
+    val last = lookups.lastOrNull() ?: return template { -> null }
+    return lookups.dropLast(1).reversed().fold(last) { otherwise, lookup ->
+      val first = exprRef(IrTemplates.expression(lookup, find, context))
+      val rest = exprRef(IrTemplates.expression(otherwise, find, context))
+      template { -> first.get<Any?>() ?: rest.get<Any?>() }
     }
-    val found = buildSyntheticVariable(
-      parent = owner,
-      origin = IrDeclarationOrigin.IR_TEMPORARY_VARIABLE,
-      name = Name.identifier("found${lookups.size}"),
-      type = irBuiltIns.anyNType,
-    ).apply { initializer = first }
-    val isNull = IrSyntheticCallImpl(irBuiltIns.booleanType, irBuiltIns.eqeqSymbol).apply {
-      arguments[0] = found.get()
-      arguments[1] = IrSyntheticConstImpl.constNull(irBuiltIns.anyNType)
-    }
-    return IrSyntheticBlockImpl(
-      type = irBuiltIns.anyNType,
-      statements = listOf(
-        found,
-        IrSyntheticWhenImpl(irBuiltIns.anyNType).apply {
-          branches += IrSyntheticBranchImpl(isNull, firstFound(owner, lookups.drop(1)))
-          branches += IrSyntheticElseBranchImpl(IrSyntheticConstImpl.boolean(irBuiltIns.booleanType, true), found.get())
-        },
-      ),
-    )
   }
-
-  /** `packageIndex.find(className)` */
-  private fun findIn(packageIndex: IrClass, className: IrValueParameter): IrExpression =
-    callOn(
-      packageIndex.definitionFunction(Identifiers.Names.FIND).symbol,
-      objectValue(packageIndex.symbol),
-      listOf(className.get()),
-      returnType = irBuiltIns.anyNType,
-    )
 
   companion object {
     /** The compilation's index `ModuleHintGenerator` declared in [moduleFragment], or null when there is none. */

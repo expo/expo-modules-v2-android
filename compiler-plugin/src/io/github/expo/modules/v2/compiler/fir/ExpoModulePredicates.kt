@@ -18,7 +18,7 @@ class ExpoModulePredicates(session: FirSession) : FirExtensionSessionComponent(s
     annotated(Identifiers.FqNames.EXPO_MODULE_ANNOTATION)
   }
 
-  /** The same, for asking whether one class is a module, as [ExpoDefinitionGenerator] does. */
+  /** The same, for asking whether one class is a module, as [ExpoDefinitionGenerator][io.github.expo.modules.v2.compiler.definitions.ExpoDefinitionGenerator] does. */
   val declarationPredicate: DeclarationPredicate = DeclarationPredicate.create {
     annotated(Identifiers.FqNames.EXPO_MODULE_ANNOTATION)
   }
