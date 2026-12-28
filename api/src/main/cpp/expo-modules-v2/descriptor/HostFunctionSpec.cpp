@@ -5,10 +5,10 @@
 #include <utility>
 
 #include <kolibri/class.h>
-#include <kolibri/env.h>
 #include <kolibri/exception.h>
 #include <kolibri/utils.h>
 
+#include <expo-modules-v2/jni/JSThreadSlot.h>
 #include <expo-modules-v2/utils/Throw.h>
 
 namespace expo::modules::v2::descriptor {
@@ -31,7 +31,7 @@ namespace expo::modules::v2::descriptor {
     const size_t count
   ) const {
     try {
-      JNIEnv* env = kolibri::getEnv();
+      JNIEnv* env = JSThreadSlot::env();
       resolve(env);
       return invoker_(rt, env, *this, receiver, args, count);
     } catch (const facebook::jsi::JSError&) {
